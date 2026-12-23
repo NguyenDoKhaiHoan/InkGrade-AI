@@ -1,0 +1,11 @@
+{
+  "_status": "draft",
+  "submission_id": "sample-submission-01",
+  "exam_id": "sample-exam-01",
+  "pages": [
+    {
+      "page_number": 1,
+      "image_ref": "sample-image-01"
+    }
+  ]
+}

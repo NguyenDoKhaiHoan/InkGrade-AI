@@ -1,0 +1,21 @@
+{
+  "_status": "draft",
+  "submission_id": "sample-submission-01",
+  "question_id": "question-01",
+  "suggested_points": 2,
+  "criterion_scores": [
+    {
+      "criterion_id": "past-tense",
+      "suggested_points": 2,
+      "feedback": "Uses the simple past in a complete sentence."
+    }
+  ],
+  "feedback": "The sentence answers the question clearly and uses the simple past.",
+  "security_warnings": [
+    {
+      "code": "UNVERIFIED_INPUT",
+      "message": "Verify the provenance of the supplied input before confirming the result.",
+      "needs_review": true
+    }
+  ]
+}

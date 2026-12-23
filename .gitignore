@@ -1,0 +1,63 @@
+# Môi trường, thông tin xác thực và cấu hình cục bộ
+.env
+.env.*
+!.env.example
+.venv/
+venv/
+*.pem
+*.key
+*.p12
+*.pfx
+
+# Cache và đầu ra Python
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+.ipynb_checkpoints/
+.cache/
+.huggingface/
+.coverage
+htmlcov/
+
+# Phụ thuộc, build và báo cáo kiểm thử
+node_modules/
+dist/
+coverage/
+test-results/
+playwright-report/
+playwright/.auth/
+testing/reports/**
+!testing/reports/.gitkeep
+!testing/reports/**/
+!testing/reports/**/README.md
+
+# Dữ liệu, checkpoint và đầu ra nội bộ
+datasets/**
+!datasets/**/
+!datasets/**/.gitkeep
+!datasets/**/*.md
+models/**
+!models/**/
+!models/**/.gitkeep
+!models/**/*.md
+uploads/
+checkpoints/
+training-output/
+training-outputs/
+outputs/
+runs/
+wandb/
+*.safetensors
+*.ckpt
+*.pt
+*.pth
+*.onnx
+*.h5
+*.log
+logs/
+
+# Tệp cục bộ của hệ điều hành
+.DS_Store
+Thumbs.db

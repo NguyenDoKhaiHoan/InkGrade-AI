@@ -1,0 +1,53 @@
+{
+  "_status": "draft",
+  "submission_id": "sample-submission-01",
+  "regions": [
+    {
+      "region_id": "region-01",
+      "page_number": 1,
+      "bbox": {
+        "x": 40,
+        "y": 80,
+        "width": 320,
+        "height": 32
+      },
+      "recognized_text": {
+        "kind": "printed",
+        "text": "Write a sentence about yesterday.",
+        "confidence": 0.98
+      }
+    },
+    {
+      "region_id": "region-02",
+      "page_number": 1,
+      "bbox": {
+        "x": 40,
+        "y": 120,
+        "width": 280,
+        "height": 40
+      },
+      "recognized_text": {
+        "kind": "handwritten",
+        "text": "I visited the library yesterday.",
+        "confidence": 0.91
+      }
+    }
+  ],
+  "extracted_answers": [
+    {
+      "answer_id": "answer-01",
+      "region_ids": [
+        "region-02"
+      ],
+      "text": "I visited the library yesterday."
+    }
+  ],
+  "question_matches": [
+    {
+      "answer_id": "answer-01",
+      "question_id": "question-01",
+      "confidence": 0.94,
+      "needs_review": false
+    }
+  ]
+}

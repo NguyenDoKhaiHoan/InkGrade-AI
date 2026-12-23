@@ -1,0 +1,8 @@
+{
+  "_status": "draft",
+  "error": {
+    "code": "IMAGE_UNAVAILABLE",
+    "message": "The referenced image could not be read.",
+    "retryable": false
+  }
+}

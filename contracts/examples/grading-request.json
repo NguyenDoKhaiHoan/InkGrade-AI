@@ -1,0 +1,19 @@
+{
+  "_status": "draft",
+  "submission_id": "sample-submission-01",
+  "question_id": "question-01",
+  "question_text": "Write a sentence about yesterday.",
+  "answer_text": "I visited the library yesterday.",
+  "reference_answer": "I played football yesterday.",
+  "rubric": {
+    "id": "sample-rubric-01",
+    "version": 1,
+    "criteria": [
+      {
+        "id": "past-tense",
+        "description": "Use a complete sentence in the simple past.",
+        "max_points": 2
+      }
+    ]
+  }
+}
