@@ -39,10 +39,4 @@ npm run dev
 
 Mở `http://localhost:5173` để xem trang khởi động. Xem [hướng dẫn kiểm thử](testing/README.md) để chạy smoke test Chromium trên bản build.
 
-**PostgreSQL cục bộ** có thể chạy độc lập qua Docker Compose theo [hướng dẫn triển khai](deployment/README.md). Backend hiện chỉ có `GET /health`. Kết nối database, migration, đăng nhập, xử lý ảnh, chấm điểm, giao diện nghiệp vụ và tích hợp Ink Annotator đang chờ triển khai. Hai điểm khởi động chạy độc lập với dữ liệu bài làm và dịch vụ AI.
 
-## Làm việc trong ba tuần
-
-Xem [phân công 7 thành viên và kế hoạch ba tuần](docs/project-overview/team-plan.md), [các quyết định cần thống nhất](docs/decisions/README.md) và [quy trình branch, pull request](CONTRIBUTING.md).
-
-Chỉ commit tài liệu, mã nguồn và mẫu tổng hợp đã duyệt. Đặt dữ liệu bài làm, checkpoint, log nhạy cảm và tệp cấu hình thực trong nơi lưu trữ được kiểm soát. Xem [quy tắc quản lý dữ liệu](datasets/README.md).
