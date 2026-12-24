@@ -1,7 +1,7 @@
 import { useMemo } from "react";
 import { Link, Navigate, useNavigate, useOutletContext, useParams } from "react-router";
 import { buttonClass } from "../../components/Button";
-import { CompactBanner } from "../../components/PageBanner";
+import { BannerSheet, CompactBanner } from "../../components/PageBanner";
 import { GradingPageSkeleton } from "../../components/Skeleton";
 import { EmptyState, ErrorState } from "../../components/StatusViews";
 import { useCurrentExam } from "../../hooks/useCurrentExam";
@@ -97,42 +97,44 @@ export function GradingPage() {
           }
           bubble={bubble}
         />
-        <div className="flex flex-wrap items-start gap-[22px]">
-        <SubmissionList entries={entries} currentId={current?.id} waitingCount={waiting.length} onGradeAll={gradeAll} />
-        <main id="noi-dung" className="box-border flex min-w-0 flex-[999_1_520px] flex-col gap-3.5">
-          {current ? (
-            <SubmissionView
-              key={current.id}
-              exam={exam}
-              student={student}
-              roster={roster}
-              submissions={submissions.list}
-              submission={current}
-              onUpdated={submissions.apply}
-              onUploadAgain={openUpload}
-              onDeleted={(id) => {
-                submissions.remove(id);
-                navigate("/grading", { replace: true });
-              }}
-            />
-          ) : (
-            <EmptyState
-              title={submissionId ? "Không tìm thấy bài làm" : submissions.list.length ? "Chưa có bài mở được" : "Chưa có bài làm"}
-              action={
-                <button type="button" className={buttonClass("primary")} onClick={openUpload}>
-                  Tải ảnh bài làm
-                </button>
-              }
-            >
-              {submissionId
-                ? "Bài này có thể đã bị xóa. Chọn bài khác trong danh sách."
-                : submissions.list.length
-                  ? "AI đang nhận diện và chấm các bài đã tải lên. Bài sẽ tự mở khi xong."
-                  : `Lớp chưa có bài nào cho ${exam.title}. Tải ảnh bài làm để AI nhận diện và đề xuất điểm.`}
-            </EmptyState>
-          )}
-        </main>
-        </div>
+        <BannerSheet className="-mt-5 pt-5">
+          <div className="flex flex-wrap items-start gap-[22px]">
+          <SubmissionList entries={entries} currentId={current?.id} waitingCount={waiting.length} onGradeAll={gradeAll} />
+          <main id="noi-dung" className="box-border flex min-w-0 flex-[999_1_520px] flex-col gap-3.5">
+            {current ? (
+              <SubmissionView
+                key={current.id}
+                exam={exam}
+                student={student}
+                roster={roster}
+                submissions={submissions.list}
+                submission={current}
+                onUpdated={submissions.apply}
+                onUploadAgain={openUpload}
+                onDeleted={(id) => {
+                  submissions.remove(id);
+                  navigate("/grading", { replace: true });
+                }}
+              />
+            ) : (
+              <EmptyState
+                title={submissionId ? "Không tìm thấy bài làm" : submissions.list.length ? "Chưa có bài mở được" : "Chưa có bài làm"}
+                action={
+                  <button type="button" className={buttonClass("primary")} onClick={openUpload}>
+                    Tải ảnh bài làm
+                  </button>
+                }
+              >
+                {submissionId
+                  ? "Bài này có thể đã bị xóa. Chọn bài khác trong danh sách."
+                  : submissions.list.length
+                    ? "AI đang nhận diện và chấm các bài đã tải lên. Bài sẽ tự mở khi xong."
+                    : `Lớp chưa có bài nào cho ${exam.title}. Tải ảnh bài làm để AI nhận diện và đề xuất điểm.`}
+              </EmptyState>
+            )}
+          </main>
+          </div>
+        </BannerSheet>
       </div>
       {current && (
         <ConfirmBar

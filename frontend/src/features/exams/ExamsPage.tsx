@@ -1,7 +1,8 @@
 import { useEffect, useState } from "react";
 import { Link, useLocation, useNavigate } from "react-router";
 import { Button, buttonClass } from "../../components/Button";
-import { bannerButtonClass, PageBanner } from "../../components/PageBanner";
+import { DockedStats } from "../../components/DockedStats";
+import { BannerSheet, bannerButtonClass, PageBanner } from "../../components/PageBanner";
 import { Pill, ProgressRing, StatTile } from "../../components/Tiles";
 import { PAGE_CONTAINER } from "../../layouts/pageTheme";
 import * as api from "../../services/api";
@@ -125,198 +126,207 @@ export function ExamsPage() {
         bubble={bubble}
       />
 
-      {notice && (
-        <p role="status" className="m-0 rounded-2xl bg-ok-bg px-5 py-3 font-bold text-ok-deep">
-          {notice}
-        </p>
-      )}
+      <BannerSheet>
+        {notice && (
+          <p role="status" className="m-0 rounded-2xl bg-ok-bg px-5 py-3 font-bold text-ok-deep">
+            {notice}
+          </p>
+        )}
 
-      {classrooms.length === 0 ? (
-        <div className="flex flex-col items-start gap-3 rounded-3xl border-2 border-dashed border-pen-soft bg-white/70 p-7">
-          <strong className="font-display text-xl font-extrabold">Chưa có lớp nào</strong>
-          <span className="text-muted">Tạo lớp và nhập danh sách học viên trước, rồi soạn bộ đề cho lớp đó.</span>
-          <Link to="/classes" className={buttonClass("primary")}>
-            Tạo lớp
-          </Link>
-        </div>
-      ) : (
-        <>
-          <div className="flex flex-wrap gap-4">
-            <StatTile label="Bộ đề" value={exams.length} note={`ở ${classrooms.length} lớp`} />
-            <StatTile
-              label="Bài đã nộp"
-              tone="info"
-              value={totals ? totals.submitted : "–"}
-              note={totals ? `trên ${totals.roster} bài` : "Đang đếm…"}
-            />
-            <StatTile
-              label="Đã xác nhận"
-              tone="ok"
-              value={totals ? totals.confirmed : "–"}
-              note={totals ? `còn ${totals.submitted - totals.confirmed} bài chưa xác nhận` : "Đang đếm…"}
-            />
-            <StatTile
-              label="Cần bổ sung"
-              tone="doubt"
-              value={notReadyCount}
-              note={notReadyCount ? "bộ đề thiếu đáp án mẫu hoặc rubric" : "bộ đề nào cũng đủ"}
-            />
+        {classrooms.length === 0 ? (
+          <div className="flex flex-col items-start gap-3 rounded-3xl border-2 border-dashed border-pen-soft bg-white/70 p-7">
+            <strong className="font-display text-xl font-extrabold">Chưa có lớp nào</strong>
+            <span className="text-muted">Tạo lớp và nhập danh sách học viên trước, rồi soạn bộ đề cho lớp đó.</span>
+            <Link to="/classes" className={buttonClass("primary")}>
+              Tạo lớp
+            </Link>
           </div>
-
-          {classrooms.length > 1 && (
-            <div role="group" aria-label="Lọc theo lớp" className="flex flex-wrap gap-2">
-              {[{ id: "all", label: "Tất cả" }, ...classrooms.map((c) => ({ id: c.id, label: `${c.code} · ${exams.filter((e) => e.classroomId === c.id).length}` }))].map(
-                (option) => (
-                  <button
-                    key={option.id}
-                    type="button"
-                    aria-pressed={activeFilter === option.id}
-                    onClick={() => setClassFilter(option.id)}
-                    className={`min-h-11 rounded-full px-[18px] font-bold ${
-                      activeFilter === option.id ? "bg-ink font-extrabold text-white" : "border-[1.5px] border-line bg-white text-ink hover:bg-tint-2"
-                    }`}
-                  >
-                    {option.label}
-                  </button>
-                ),
-              )}
-            </div>
-          )}
-        </>
-      )}
-
-      {shownClassrooms.map((classroom) => {
-        const classExams = exams.filter((e) => e.classroomId === classroom.id);
-        return (
-          <section key={classroom.id} aria-labelledby={`class-${classroom.id}`} className="flex flex-col gap-3.5">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <h2 id={`class-${classroom.id}`} className="m-0 font-display text-2xl font-extrabold">
-                {classroom.code} · {classroom.name}
-              </h2>
-              <Link
-                to={`/exams/new?classroom=${encodeURIComponent(classroom.id)}`}
-                className={buttonClass("ghost", "font-extrabold!")}
-                aria-label={`Thêm bộ đề cho lớp ${classroom.code}`}
-              >
-                + Thêm bộ đề
-              </Link>
-            </div>
-            {classExams.length === 0 && (
-              <div className="flex flex-wrap items-center gap-4 rounded-3xl bg-tint-2 px-7 py-6">
-                <div className="flex-[1_1_260px]">
-                  <strong className="block font-display text-xl font-extrabold">Lớp này chưa có bộ đề</strong>
-                  <span className="text-muted">Soạn bộ đề đầu tiên để bắt đầu chấm.</span>
-                </div>
-                <Link to={`/exams/new?classroom=${encodeURIComponent(classroom.id)}`} className={buttonClass("outline", "border-pen! text-pen!")}>
-                  + Soạn bộ đề<span className="sr-only"> cho lớp {classroom.code}</span>
-                </Link>
+        ) : (
+          <DockedStats
+            stats={
+              <div className="flex flex-wrap gap-4">
+                <StatTile label="Bộ đề" value={exams.length} note={`ở ${classrooms.length} lớp`} />
+                <StatTile
+                  label="Bài đã nộp"
+                  tone="info"
+                  value={totals ? totals.submitted : "–"}
+                  note={totals ? `trên ${totals.roster} bài` : "Đang đếm…"}
+                />
+                <StatTile
+                  label="Đã xác nhận"
+                  tone="ok"
+                  value={totals ? totals.confirmed : "–"}
+                  note={totals ? `còn ${totals.submitted - totals.confirmed} bài chưa xác nhận` : "Đang đếm…"}
+                />
+                <StatTile
+                  label="Cần bổ sung"
+                  tone="doubt"
+                  value={notReadyCount}
+                  note={notReadyCount ? "bộ đề thiếu đáp án mẫu hoặc rubric" : "bộ đề nào cũng đủ"}
+                />
+              </div>
+            }
+            summary={[
+              { label: "Bộ đề", value: exams.length },
+              { label: "Đã nộp", value: totals ? `${totals.submitted}/${totals.roster}` : "–" },
+              { label: "Đã xác nhận", value: totals ? totals.confirmed : "–" },
+              { label: "Cần bổ sung", value: notReadyCount },
+            ]}
+            head={classrooms.length > 1 && (
+                <div role="group" aria-label="Lọc theo lớp" className="flex flex-wrap gap-2">
+                  {[{ id: "all", label: "Tất cả" }, ...classrooms.map((c) => ({ id: c.id, label: `${c.code} · ${exams.filter((e) => e.classroomId === c.id).length}` }))].map(
+                    (option) => (
+                      <button
+                        key={option.id}
+                        type="button"
+                        aria-pressed={activeFilter === option.id}
+                        onClick={() => setClassFilter(option.id)}
+                        className={`min-h-11 rounded-full px-[18px] font-bold ${
+                          activeFilter === option.id ? "bg-ink font-extrabold text-white" : "border-[1.5px] border-line bg-white text-ink hover:bg-tint-2"
+                        }`}
+                      >
+                        {option.label}
+                      </button>
+                    ),
+                )}
               </div>
             )}
-            <ul className="m-0 grid list-none grid-cols-[repeat(auto-fill,minmax(300px,1fr))] gap-[18px] p-0">
-              {classExams.map((exam) => {
-                const summary = summaries?.find((s) => s.examId === exam.id);
-                const notReady = notReadyReason(exam);
-                const selected = exam.id === examId;
-                // Bộ đề đã có bài nộp thì khóa sửa, chỉ nhân bản được.
-                const locked = summary ? summary.submitted > 0 : false;
-                const finished = summary ? summary.rosterSize > 0 && summary.confirmed >= summary.rosterSize : false;
-                return (
-                  <li
-                    key={exam.id}
-                    className={`flex flex-col gap-3.5 rounded-3xl border-[1.5px] p-5 has-[details[open]]:col-span-full ${
-                      notReady ? "border-[#f2d6ae] bg-[#fffaf3]" : selected ? "border-exams bg-white shadow-[0_18px_36px_-24px_rgba(61,79,181,0.6)]" : "border-card-edge bg-white"
-                    }`}
+          >
+          {shownClassrooms.map((classroom) => {
+            const classExams = exams.filter((e) => e.classroomId === classroom.id);
+            return (
+              <section key={classroom.id} aria-labelledby={`class-${classroom.id}`} className="flex flex-col gap-3.5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <h2 id={`class-${classroom.id}`} className="m-0 font-display text-2xl font-extrabold">
+                    {classroom.code} · {classroom.name}
+                  </h2>
+                  <Link
+                    to={`/exams/new?classroom=${encodeURIComponent(classroom.id)}`}
+                    className={buttonClass("ghost", "font-extrabold!")}
+                    aria-label={`Thêm bộ đề cho lớp ${classroom.code}`}
                   >
-                    <div className="flex items-center gap-3.5">
-                      {notReady ? (
-                        <span
-                          aria-hidden="true"
-                          className="flex size-16 flex-none items-center justify-center rounded-full border-[3px] border-doubt bg-doubt-bg font-display text-3xl font-extrabold text-doubt-ink"
-                        >
-                          !
-                        </span>
-                      ) : summary && summary.rosterSize > 0 ? (
-                        <ProgressRing
-                          value={summary.confirmed}
-                          max={summary.rosterSize}
-                          label={`Đã xác nhận ${summary.confirmed} trên ${summary.rosterSize}`}
-                        />
-                      ) : null}
-                      <div className="min-w-0">
-                        <h3 className="m-0 font-display text-[22px] leading-tight font-extrabold">{exam.title}</h3>
-                        <span className="text-[15px] font-semibold text-muted">
-                          {exam.questions.length} câu · {formatPoints(examMaxPoints(exam))} điểm
-                        </span>
-                      </div>
+                    + Thêm bộ đề
+                  </Link>
+                </div>
+                {classExams.length === 0 && (
+                  <div className="flex flex-wrap items-center gap-4 rounded-3xl bg-tint-2 px-7 py-6">
+                    <div className="flex-[1_1_260px]">
+                      <strong className="block font-display text-xl font-extrabold">Lớp này chưa có bộ đề</strong>
+                      <span className="text-muted">Soạn bộ đề đầu tiên để bắt đầu chấm.</span>
                     </div>
-                    <div className="flex flex-wrap gap-1.5">
-                      {notReady ? (
-                        <Pill tone="doubt">Cần bổ sung</Pill>
-                      ) : selected ? (
-                        <Pill tone="info">Đang chấm</Pill>
-                      ) : finished ? (
-                        <Pill tone="ok">Chấm xong</Pill>
-                      ) : (
-                        <Pill tone="ok">Sẵn sàng chấm</Pill>
-                      )}
-                      {summary && (
-                        <>
-                          <Pill tone="info">
-                            Đã nộp {summary.submitted}/{summary.rosterSize}
-                          </Pill>
-                          <Pill tone="ok">
-                            Đã xác nhận {summary.confirmed}/{summary.rosterSize}
-                          </Pill>
-                        </>
-                      )}
-                      {locked && <Pill>Đã khoá câu hỏi</Pill>}
-                    </div>
-                    {notReady && <p className="m-0 font-bold text-doubt-ink">{notReady}</p>}
-                    {locked && (
-                      <p className="m-0 text-sm text-muted">
-                        Đã có bài nộp nên không sửa được câu hỏi và rubric. Nhân bản để soạn bản mới.
-                      </p>
-                    )}
-                    <details className="group">
-                      <summary className="min-h-11 cursor-pointer py-2.5 text-[15px] font-bold underline underline-offset-4">
-                        Xem câu hỏi, đáp án mẫu và rubric
-                      </summary>
-                      <QuestionTable exam={exam} />
-                    </details>
-                    <div className="mt-auto flex flex-wrap gap-2">
-                      {locked ? (
-                        <Link
-                          to={`/exams/new?from=${encodeURIComponent(exam.id)}`}
-                          className={buttonClass("outline")}
-                          aria-label={`Nhân bản ${exam.title}`}
-                        >
-                          Nhân bản
-                        </Link>
-                      ) : (
-                        <Link
-                          to={`/exams/${encodeURIComponent(exam.id)}/edit`}
-                          className={buttonClass(notReady ? "primary" : "outline", notReady ? "flex-1 whitespace-nowrap" : "whitespace-nowrap")}
-                          aria-label={`${notReady ? "Bổ sung" : "Sửa"} ${exam.title}`}
-                        >
-                          {notReady ? "Bổ sung bộ đề" : "Sửa"}
-                        </Link>
-                      )}
-                      <Button
-                        variant={selected ? "outline" : "primary"}
-                        className={notReady ? "whitespace-nowrap" : "flex-1 whitespace-nowrap"}
-                        disabled={notReady !== null}
-                        onClick={() => start(exam)}
+                    <Link to={`/exams/new?classroom=${encodeURIComponent(classroom.id)}`} className={buttonClass("outline", "border-pen! text-pen!")}>
+                      + Soạn bộ đề<span className="sr-only"> cho lớp {classroom.code}</span>
+                    </Link>
+                  </div>
+                )}
+                <ul className="m-0 grid list-none grid-cols-[repeat(auto-fill,minmax(300px,1fr))] gap-[18px] p-0">
+                  {classExams.map((exam) => {
+                    const summary = summaries?.find((s) => s.examId === exam.id);
+                    const notReady = notReadyReason(exam);
+                    const selected = exam.id === examId;
+                    // Bộ đề đã có bài nộp thì khóa sửa, chỉ nhân bản được.
+                    const locked = summary ? summary.submitted > 0 : false;
+                    const finished = summary ? summary.rosterSize > 0 && summary.confirmed >= summary.rosterSize : false;
+                    return (
+                      <li
+                        key={exam.id}
+                        className={`flex flex-col gap-3.5 rounded-3xl border-[1.5px] p-5 has-[details[open]]:col-span-full ${
+                          notReady ? "border-[#f2d6ae] bg-[#fffaf3]" : selected ? "border-exams bg-white shadow-[0_18px_36px_-24px_rgba(61,79,181,0.6)]" : "border-card-edge bg-white"
+                        }`}
                       >
-                        {selected ? "Mở màn chấm bài" : "Chấm bộ đề này"}
-                      </Button>
-                    </div>
-                  </li>
-                );
-              })}
-            </ul>
-          </section>
-        );
-      })}
+                        <div className="flex items-center gap-3.5">
+                          {notReady ? (
+                            <span
+                              aria-hidden="true"
+                              className="flex size-16 flex-none items-center justify-center rounded-full border-[3px] border-doubt bg-doubt-bg font-display text-3xl font-extrabold text-doubt-ink"
+                            >
+                              !
+                            </span>
+                          ) : summary && summary.rosterSize > 0 ? (
+                            <ProgressRing
+                              value={summary.confirmed}
+                              max={summary.rosterSize}
+                              label={`Đã xác nhận ${summary.confirmed} trên ${summary.rosterSize}`}
+                            />
+                          ) : null}
+                          <div className="min-w-0">
+                            <h3 className="m-0 font-display text-[22px] leading-tight font-extrabold">{exam.title}</h3>
+                            <span className="text-[15px] font-semibold text-muted">
+                              {exam.questions.length} câu · {formatPoints(examMaxPoints(exam))} điểm
+                            </span>
+                          </div>
+                        </div>
+                        <div className="flex flex-wrap gap-1.5">
+                          {notReady ? (
+                            <Pill tone="doubt">Cần bổ sung</Pill>
+                          ) : selected ? (
+                            <Pill tone="info">Đang chấm</Pill>
+                          ) : finished ? (
+                            <Pill tone="ok">Chấm xong</Pill>
+                          ) : (
+                            <Pill tone="ok">Sẵn sàng chấm</Pill>
+                          )}
+                          {summary && (
+                            <>
+                              <Pill tone="info">
+                                Đã nộp {summary.submitted}/{summary.rosterSize}
+                              </Pill>
+                              <Pill tone="ok">
+                                Đã xác nhận {summary.confirmed}/{summary.rosterSize}
+                              </Pill>
+                            </>
+                          )}
+                          {locked && <Pill>Đã khoá câu hỏi</Pill>}
+                        </div>
+                        {notReady && <p className="m-0 font-bold text-doubt-ink">{notReady}</p>}
+                        {locked && (
+                          <p className="m-0 text-sm text-muted">
+                            Đã có bài nộp nên không sửa được câu hỏi và rubric. Nhân bản để soạn bản mới.
+                          </p>
+                        )}
+                        <details className="group">
+                          <summary className="min-h-11 cursor-pointer py-2.5 text-[15px] font-bold underline underline-offset-4">
+                            Xem câu hỏi, đáp án mẫu và rubric
+                          </summary>
+                          <QuestionTable exam={exam} />
+                        </details>
+                        <div className="mt-auto flex flex-wrap gap-2">
+                          {locked ? (
+                            <Link
+                              to={`/exams/new?from=${encodeURIComponent(exam.id)}`}
+                              className={buttonClass("outline")}
+                              aria-label={`Nhân bản ${exam.title}`}
+                            >
+                              Nhân bản
+                            </Link>
+                          ) : (
+                            <Link
+                              to={`/exams/${encodeURIComponent(exam.id)}/edit`}
+                              className={buttonClass(notReady ? "primary" : "outline", notReady ? "flex-1 whitespace-nowrap" : "whitespace-nowrap")}
+                              aria-label={`${notReady ? "Bổ sung" : "Sửa"} ${exam.title}`}
+                            >
+                              {notReady ? "Bổ sung bộ đề" : "Sửa"}
+                            </Link>
+                          )}
+                          <Button
+                            variant={selected ? "outline" : "primary"}
+                            className={notReady ? "whitespace-nowrap" : "flex-1 whitespace-nowrap"}
+                            disabled={notReady !== null}
+                            onClick={() => start(exam)}
+                          >
+                            {selected ? "Mở màn chấm bài" : "Chấm bộ đề này"}
+                          </Button>
+                        </div>
+                      </li>
+                    );
+                  })}
+                </ul>
+              </section>
+            );
+          })}
+          </DockedStats>
+        )}
+      </BannerSheet>
     </main>
   );
 }

@@ -1,5 +1,5 @@
 import { useSearchParams } from "react-router";
-import { PageBanner } from "../../components/PageBanner";
+import { BannerSheet, PageBanner } from "../../components/PageBanner";
 import { useCurrentExam } from "../../hooks/useCurrentExam";
 import { PAGE_CONTAINER } from "../../layouts/pageTheme";
 import { useCatalog } from "../../stores/catalog";
@@ -34,32 +34,34 @@ export function ResultsPage() {
         description="Xem điểm từng câu của một bộ đề, hoặc điểm cả lớp qua mọi bộ đề."
         bubble="Điểm chỉ thành chính thức khi bạn xác nhận nha!"
       />
-      <div className="flex flex-wrap items-center justify-between gap-4">
-        <div role="group" aria-label="Cách xem kết quả" className="flex gap-1 rounded-full bg-chip p-1">
-          {VIEWS.map((v) => (
-            <button
-              key={v.id}
-              type="button"
-              aria-pressed={view === v.id}
-              onClick={() => show(v.id)}
-              className={`min-h-[42px] rounded-full px-5 ${
-                view === v.id ? "bg-white font-extrabold text-results shadow-[0_4px_10px_-6px_rgba(43,21,25,0.5)]" : "font-bold hover:bg-white/60"
-              }`}
-            >
-              {v.label}
-            </button>
-          ))}
+      <BannerSheet>
+        <div className="flex flex-wrap items-center justify-between gap-4">
+          <div role="group" aria-label="Cách xem kết quả" className="flex gap-1 rounded-full bg-chip p-1">
+            {VIEWS.map((v) => (
+              <button
+                key={v.id}
+                type="button"
+                aria-pressed={view === v.id}
+                onClick={() => show(v.id)}
+                className={`min-h-[42px] rounded-full px-5 ${
+                  view === v.id ? "bg-white font-extrabold text-results shadow-[0_4px_10px_-6px_rgba(43,21,25,0.5)]" : "font-bold hover:bg-white/60"
+                }`}
+              >
+                {v.label}
+              </button>
+            ))}
+          </div>
         </div>
-      </div>
-      {view === "class" ? (
-        <ClassResults
-          key={classroomId}
-          classroomId={classroomId}
-          onClassroomChange={(id) => setParams({ view: "class", classroom: id }, { replace: true })}
-        />
-      ) : (
-        <ExamResults />
-      )}
+        {view === "class" ? (
+          <ClassResults
+            key={classroomId}
+            classroomId={classroomId}
+            onClassroomChange={(id) => setParams({ view: "class", classroom: id }, { replace: true })}
+          />
+        ) : (
+          <ExamResults />
+        )}
+      </BannerSheet>
     </main>
   );
 }

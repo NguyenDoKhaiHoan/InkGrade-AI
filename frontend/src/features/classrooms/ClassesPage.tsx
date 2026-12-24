@@ -1,6 +1,6 @@
 import { useId, useState } from "react";
 import { Link } from "react-router";
-import { bannerButtonClass, PageBanner } from "../../components/PageBanner";
+import { BannerSheet, bannerButtonClass, PageBanner } from "../../components/PageBanner";
 import { PAGE_CONTAINER } from "../../layouts/pageTheme";
 import * as api from "../../services/api";
 import { useCatalog } from "../../stores/catalog";
@@ -46,75 +46,78 @@ export function ClassesPage() {
         bubble="Mình dùng danh sách này để nhận ra tên trên bài nha!"
       />
 
-      {notice && (
-        <p role="status" className="m-0 rounded-2xl bg-ok-bg px-5 py-3 font-bold text-ok-deep">
-          {notice}
-        </p>
-      )}
+      <BannerSheet>
 
-      {creating && (
-        <ClassroomForm
-          classrooms={classrooms}
-          onCancel={() => setCreating(false)}
-          onSubmit={async (input) => {
-            const classroom = await api.createClassroom(input);
-            catalog.upsertClassroom(classroom);
-            setOpenId(classroom.id);
-            setCreating(false);
-            setNotice(`Đã tạo lớp ${classroom.code}. Thêm học viên cho lớp ở bên dưới.`);
-          }}
-        />
-      )}
+        {notice && (
+          <p role="status" className="m-0 rounded-2xl bg-ok-bg px-5 py-3 font-bold text-ok-deep">
+            {notice}
+          </p>
+        )}
 
-      {classrooms.length === 0 && !creating && (
-        <p className="m-0 rounded-3xl border-2 border-dashed border-pen-soft bg-white/70 p-7 text-center">
-          Chưa có lớp nào. Bấm <strong>Thêm lớp</strong> để bắt đầu.
-        </p>
-      )}
+        {creating && (
+          <ClassroomForm
+            classrooms={classrooms}
+            onCancel={() => setCreating(false)}
+            onSubmit={async (input) => {
+              const classroom = await api.createClassroom(input);
+              catalog.upsertClassroom(classroom);
+              setOpenId(classroom.id);
+              setCreating(false);
+              setNotice(`Đã tạo lớp ${classroom.code}. Thêm học viên cho lớp ở bên dưới.`);
+            }}
+          />
+        )}
 
-      {classrooms.length > 0 && (
-        <div className="grid grid-cols-[repeat(auto-fill,minmax(340px,1fr))] gap-[18px]">
-          {classrooms.map((classroom, index) => (
-            <ClassroomCard
-              key={classroom.id}
-              index={index}
-              classroom={classroom}
-              classrooms={classrooms}
-              students={studentsOf(classroom.id)}
-              exams={exams.filter((e) => e.classroomId === classroom.id)}
-              open={classroom.id === currentId}
-              rosterId={rosterId}
-              onToggle={() => setOpenId(classroom.id === currentId ? null : classroom.id)}
-              onClassroomSaved={catalog.upsertClassroom}
-              onClassroomDeleted={(id) => {
-                catalog.removeClassroom(id);
-                setNotice(`Đã xóa lớp ${classroom.code}.`);
-              }}
-            />
-          ))}
-        </div>
-      )}
+        {classrooms.length === 0 && !creating && (
+          <p className="m-0 rounded-3xl border-2 border-dashed border-pen-soft bg-white/70 p-7 text-center">
+            Chưa có lớp nào. Bấm <strong>Thêm lớp</strong> để bắt đầu.
+          </p>
+        )}
 
-      {openClassroom && (
-        <ClassRoster
-          key={openClassroom.id}
-          id={rosterId}
-          classroom={openClassroom}
-          students={studentsOf(openClassroom.id)}
-          onStudentsChanged={catalog.upsertStudents}
-          onStudentDeleted={catalog.removeStudent}
-        />
-      )}
+        {classrooms.length > 0 && (
+          <div className="grid grid-cols-[repeat(auto-fill,minmax(340px,1fr))] gap-[18px]">
+            {classrooms.map((classroom, index) => (
+              <ClassroomCard
+                key={classroom.id}
+                index={index}
+                classroom={classroom}
+                classrooms={classrooms}
+                students={studentsOf(classroom.id)}
+                exams={exams.filter((e) => e.classroomId === classroom.id)}
+                open={classroom.id === currentId}
+                rosterId={rosterId}
+                onToggle={() => setOpenId(classroom.id === currentId ? null : classroom.id)}
+                onClassroomSaved={catalog.upsertClassroom}
+                onClassroomDeleted={(id) => {
+                  catalog.removeClassroom(id);
+                  setNotice(`Đã xóa lớp ${classroom.code}.`);
+                }}
+              />
+            ))}
+          </div>
+        )}
 
-      {classrooms.length > 0 && (
-        <p className="m-0 text-muted">
-          Lớp đã có học viên thì soạn bộ đề cho lớp ở trang{" "}
-          <Link to="/exams" className="font-extrabold">
-            Bộ đề
-          </Link>
-          .
-        </p>
-      )}
+        {openClassroom && (
+          <ClassRoster
+            key={openClassroom.id}
+            id={rosterId}
+            classroom={openClassroom}
+            students={studentsOf(openClassroom.id)}
+            onStudentsChanged={catalog.upsertStudents}
+            onStudentDeleted={catalog.removeStudent}
+          />
+        )}
+
+        {classrooms.length > 0 && (
+          <p className="m-0 text-muted">
+            Lớp đã có học viên thì soạn bộ đề cho lớp ở trang{" "}
+            <Link to="/exams" className="font-extrabold">
+              Bộ đề
+            </Link>
+            .
+          </p>
+        )}
+      </BannerSheet>
     </main>
   );
 }
