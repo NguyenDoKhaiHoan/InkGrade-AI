@@ -1,6 +1,121 @@
 @import "tailwindcss";
 
-body {
-  background-color: #f8fafc;
-  color: #0f172a;
+/*
+ * Token màu và chữ của phương án D ("Bản chốt: luồng A, trình bày C").
+ * Nền hồng, mực nâu đậm, bút đỏ của giáo viên và mực xanh của học viên.
+ */
+@theme {
+  /*
+   * Cả ứng dụng chỉ dùng 2 font:
+   * - Nunito: mọi chữ giao diện, tiêu đề và chữ in của đề trên tờ bài.
+   * - Mali: mọi thứ "viết tay": chữ học viên, nét bút đỏ, lời của Inky.
+   * Các tên display/print/hand/pen chỉ là vai trò, trỏ về một trong 2 font này.
+   */
+  --font-sans: "Nunito", ui-sans-serif, system-ui, sans-serif;
+  --font-display: var(--font-sans);
+  --font-print: var(--font-sans);
+  --font-hand: "Mali", cursive;
+  --font-pen: "Mali", cursive;
+
+  --color-blush: #f7c9cf;
+  --color-ink: #2b1519;
+  --color-pen: #b3142b;
+  --color-pen-dark: #9a1024;
+  --color-pen-soft: #f0b3bc;
+  --color-pen-deep: #5c0a16;
+  --color-hand: #1d2f80;
+  --color-box: #4a5fc1;
+  --color-doubt: #a85d00;
+  --color-doubt-ink: #6b3d00;
+  --color-doubt-text: #7a4a00;
+  --color-doubt-bg: #fff6ea;
+  --color-ok: #1c6b45;
+  --color-muted: #5c4a4d;
+  --color-muted-rose: #5c2a33;
+  --color-line: #ecd3d7;
+  --color-edge: #a35a66;
+  --color-tint: #fff8f9;
+  --color-tint-2: #fff1f3;
+  --color-busy: #fbe3e6;
+  --color-on-ink: #f2d4d9;
+
+  /* Nền vùng nội dung các trang sau đăng nhập: gần trắng cho thoáng. */
+  --color-canvas: #fffafb;
+  --color-card-edge: #f3dfe2;
+  --color-chip: #f6eef0;
+
+  /* Ô số liệu và nhãn trạng thái. */
+  --color-info-bg: #eef1fd;
+  --color-info: #2b3c8f;
+  --color-ok-bg: #e9f5ee;
+  --color-ok-deep: #14543a;
+
+  /*
+   * Màu riêng của từng trang: banner đậm, thanh bên nhạt cùng tông.
+   * Bộ đề chàm, Lớp học xanh ngọc, Chấm bài cam đất, Kết quả đỏ (dùng lại pen và blush).
+   */
+  --color-exams: #3d4fb5;
+  --color-exams-light: #5266c9;
+  --color-exams-dark: #2f3f97;
+  --color-exams-track: #2c3a8a;
+  --color-exams-soft: #e6eaff;
+  --color-exams-pale: #e3e7fb;
+  --color-exams-deep: #2b3c8f;
+
+  --color-classes: #17705a;
+  --color-classes-light: #2a8a71;
+  --color-classes-dark: #0f5a48;
+  --color-classes-track: #0d4d3d;
+  --color-classes-soft: #ddf5ec;
+  --color-classes-pale: #d6efe6;
+  --color-classes-deep: #0f5a48;
+
+  --color-grading: #c2571a;
+  --color-grading-light: #d4692a;
+  --color-grading-dark: #a4470f;
+  --color-grading-track: #8f3d0c;
+  --color-grading-soft: #fff0e3;
+  --color-grading-pale: #fde3d0;
+  --color-grading-deep: #8f3d0c;
+
+  --color-results: #b3142b;
+  --color-results-light: #c42a40;
+  --color-results-dark: #9a1024;
+  --color-results-track: #8e0f22;
+  --color-results-soft: #ffe7ea;
+  --color-results-pale: #f7c9cf;
+  --color-results-deep: #5c2a33;
+}
+
+@layer base {
+  html {
+    background-color: var(--color-blush);
+  }
+
+  body {
+    margin: 0;
+    background-color: var(--color-blush);
+    color: var(--color-ink);
+    font-family: var(--font-sans);
+    font-size: 16px;
+    line-height: 1.45;
+  }
+
+  a {
+    color: var(--color-ink);
+  }
+
+  a:hover {
+    color: var(--color-pen);
+  }
+
+  button:not(:disabled),
+  [role="button"]:not([aria-disabled="true"]) {
+    cursor: pointer;
+  }
+
+  :focus-visible {
+    outline: 3px solid var(--color-hand);
+    outline-offset: 2px;
+  }
 }
