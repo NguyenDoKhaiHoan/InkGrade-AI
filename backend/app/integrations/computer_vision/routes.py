@@ -6,6 +6,7 @@ import logging
 import os
 from pathlib import Path, PureWindowsPath
 from threading import Lock
+from uuid import uuid4
 
 from fastapi import APIRouter, HTTPException, Request, Response
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
@@ -109,7 +110,7 @@ def request_from_exam(snapshot, documents):
 
 
 async def release_request(form):
-    from ink_annotator.cv_release import InputDocument
+    from ink_annotator.cv_release import AUTO, InputDocument, ReleaseRequest
 
     files = form.getlist("submission")
     if not 1 <= len(files) <= MAX_SUBMISSION_FILES:
@@ -121,6 +122,13 @@ async def release_request(form):
             raise HTTPException(422, "Gửi dữ liệu của một bộ đề cùng các tệp bài làm.")
         documents = tuple([InputDocument(*await read_document(file)) for file in files])
         return request_from_exam(snapshot, documents)
+    if set(form) <= {"submission", "original"}:
+        originals = form.getlist("original")
+        if len(originals) > 1:
+            raise HTTPException(422, "Chọn một tệp đề gốc.")
+        documents = tuple([InputDocument(*await read_document(file)) for file in files])
+        original = InputDocument(*await read_document(originals[0])) if originals else None
+        return ReleaseRequest(f"upload-{uuid4().hex}", AUTO, documents, original)
     return await release_request_with_template(form, files)
 
 

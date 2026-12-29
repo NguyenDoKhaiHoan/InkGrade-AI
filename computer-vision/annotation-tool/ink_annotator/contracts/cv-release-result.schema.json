@@ -18,6 +18,7 @@
     "grading_eligible": {"const": false},
     "processing_time_ms": {"type": "number", "minimum": 0},
     "model_versions": {"type": "object", "additionalProperties": {"type": "string"}},
+    "warnings": {"type": "array", "uniqueItems": true, "items": {"type": "string"}},
     "processing_errors": {"$ref": "#/$defs/errors"},
     "pages": {"type": "array", "items": {"$ref": "#/$defs/page"}}
   },

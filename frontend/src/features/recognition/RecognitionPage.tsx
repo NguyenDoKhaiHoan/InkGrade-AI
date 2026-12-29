@@ -1,13 +1,9 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
-import { Link } from "react-router";
 import { Button } from "../../components/Button";
 import { BannerSheet, PageBanner } from "../../components/PageBanner";
 import { Spinner } from "../../components/StatusViews";
 import { API_BASE_URL } from "../../config";
 import { PAGE_CONTAINER } from "../../layouts/pageTheme";
-import { useCatalog } from "../../stores/catalog";
-import { useSession } from "../../stores/session";
-import type { Question } from "../../types";
 
 type ProcessingError = { stage: string; code: string };
 type Candidate = {
@@ -15,12 +11,14 @@ type Candidate = {
   question_id: string | null;
   question_text: string | null;
   raw_recognized_answer: string | null;
+  raw_prediction?: { detected_question_number?: string | null } | unknown[] | null;
   resolved_prediction: { answer_state: string; selected_options: string[]; canceled_options: string[]; ambiguous_options: string[] };
   review_reasons: string[];
 };
 type RecognitionResult = {
   document_id: string;
   status: "review_required" | "blocked";
+  warnings?: string[];
   processing_errors: ProcessingError[];
   pages: {
     page_id: string;
@@ -50,8 +48,13 @@ const ERRORS: Record<string, string> = {
   submission_page_limit_exceeded: "Bài làm vượt quá 8 trang.",
   page_count_mismatch: "Số trang của bài làm và đề gốc khác nhau.",
   written_template_identity_mismatch: "Mã đề hoặc ảnh tham chiếu không khớp với định nghĩa mẫu.",
+  registration_failed: "Chưa căn được trang bài làm với đề gốc. Kiểm tra đúng đề và thứ tự trang.",
   exif_rotation_requires_normalized_upload: "Hãy xoay ảnh về đúng chiều và lưu lại trước khi tải lên.",
   pipeline_failed: "CV xử lý trang thất bại. Kiểm tra nhật ký Backend và cấu hình mô hình.",
+};
+const WARNINGS: Record<string, string> = {
+  auto_layout_detection_failed: "Một số trang không đủ dữ liệu để xác định bố cục tự động.",
+  auto_original_questions_unavailable: "Chưa đọc được số câu trên đề gốc. Hãy kiểm tra kết quả OCR của bài làm.",
 };
 const DOCUMENTS = ".pdf,.png,.jpg,.jpeg";
 const FIELD = "min-h-11 w-full min-w-0 rounded-xl border border-line bg-white px-3 py-2 text-ink";
@@ -65,14 +68,14 @@ function ProcessingErrors({ errors }: { errors: ProcessingError[] }) {
   );
 }
 
-function Results({ result, previews, questions }: RecognitionResponse & { questions: Question[] }) {
-  const numbers = new Map(questions.map((question) => [question.id, question.number]));
+function Results({ result, previews }: RecognitionResponse) {
   return (
     <section aria-label="Kết quả nhận diện" className="flex min-w-0 flex-col gap-4" aria-live="polite">
       <h2 className="text-2xl font-extrabold">
         {result.status === "review_required" ? "Kết quả OCR cần kiểm tra" : "Chưa có kết quả đủ để đối chiếu"}
       </h2>
       <ProcessingErrors errors={result.processing_errors} />
+      {result.warnings?.map((warning) => <p key={warning} className="text-sm text-muted">{WARNINGS[warning] ?? warning}</p>)}
       {result.pages.map((page) => {
         const preview = previews.find((item) => item.page_number === page.page_number);
         const lines = page.ocr_lines.flatMap(({ text }) => text ? [text] : []);
@@ -87,10 +90,13 @@ function Results({ result, previews, questions }: RecognitionResponse & { questi
                 {page.questions.map((question) => {
                   const { answer_state, selected_options, canceled_options, ambiguous_options } = question.resolved_prediction;
                   const answer = question.raw_recognized_answer || selected_options.join(", ");
-                  const number = question.question_id === null ? undefined : numbers.get(question.question_id);
+                  const raw = question.raw_prediction;
+                  const detected = raw && !Array.isArray(raw) ? raw.detected_question_number : null;
+                  const label = question.question_id ? `Câu ${question.question_id}`
+                    : detected ? `Câu ${detected} · cần đối chiếu` : "Chưa khớp số câu";
                   return (
                     <article key={question.candidate_id} className="rounded-xl border border-line p-3 [overflow-wrap:anywhere]">
-                      <h3 className="font-extrabold">{number === undefined ? "Chưa khớp số câu" : `Câu ${number}`}</h3>
+                      <h3 className="font-extrabold">{label}</h3>
                       {question.question_text && <p>{question.question_text}</p>}
                       <p className="text-sm font-bold text-pen-deep">{STATES[answer_state] ?? answer_state}</p>
                       {answer && <p className="whitespace-pre-wrap">{answer}</p>}
@@ -116,9 +122,6 @@ function Results({ result, previews, questions }: RecognitionResponse & { questi
 }
 
 export function RecognitionPage() {
-  const { exams, classrooms } = useCatalog();
-  const { examId, selectExam } = useSession();
-  const exam = exams.find((item) => item.id === examId);
   const [pending, setPending] = useState(false);
   const [error, setError] = useState("");
   const [data, setData] = useState<RecognitionResponse | null>(null);
@@ -127,7 +130,7 @@ export function RecognitionPage() {
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (activeRequest.current || !exam?.questions.length) return;
+    if (activeRequest.current) return;
     const form = new FormData(event.currentTarget);
     const files = form.getAll("submission");
     if (files.length > 8) {
@@ -135,13 +138,8 @@ export function RecognitionPage() {
       setData(null);
       return;
     }
-    form.set("exam", JSON.stringify({
-      id: exam.id,
-      title: exam.title,
-      questions: exam.questions.map(({ id, number, prompt, hint }) => ({
-        id, number, text: hint ? `${prompt}\n${hint}` : prompt,
-      })),
-    }));
+    const original = form.get("original");
+    if (original instanceof File && !original.name) form.delete("original");
     const controller = new AbortController();
     activeRequest.current = controller;
     setError("");
@@ -167,41 +165,29 @@ export function RecognitionPage() {
 
   return (
     <main id="noi-dung" className={PAGE_CONTAINER}>
-      <PageBanner theme="exams" title="Nhận diện bài làm" description="Chọn bộ đề đã lưu và tải bài làm của một học viên." />
+      <PageBanner theme="exams" title="Nhận diện bài làm" />
       <BannerSheet>
         <form onSubmit={submit} aria-busy={pending} className="rounded-3xl border border-line bg-white p-5 sm:p-7">
           <fieldset disabled={pending} className="grid min-w-0 gap-4">
-            <div className="grid gap-1 font-bold">
-              <label htmlFor="cv-exam">Bộ đề</label>
-              <select id="cv-exam" value={exam?.id ?? ""} required className={FIELD} onChange={(event) => {
-                selectExam(event.target.value || null);
-                setData(null);
-                setError("");
-              }}>
-                <option value="">Chọn bộ đề</option>
-                {exams.map((item) => {
-                  const classroom = classrooms.find((entry) => entry.id === item.classroomId);
-                  return <option key={item.id} value={item.id}>{item.title}{classroom ? ` · ${classroom.code}` : ""}</option>;
-                })}
-              </select>
-            </div>
-            {exams.length === 0 && <Link to="/exams/new" className="font-bold underline">Tạo bộ đề</Link>}
-            {exam && !exam.questions.length && <Link to={`/exams/${encodeURIComponent(exam.id)}/edit`} className="font-bold underline">Thêm câu hỏi vào bộ đề</Link>}
             <label className="grid gap-1 font-bold">
               Tệp bài làm
-              <input type="file" name="submission" accept={DOCUMENTS} required multiple disabled={!exam?.questions.length} className={FIELD} />
+              <input type="file" name="submission" accept={DOCUMENTS} required multiple className={FIELD} />
               <span className="text-sm font-normal text-muted">PDF, PNG hoặc JPEG theo thứ tự trang. Tối đa 8 trang, 24 MiB mỗi tệp và 96 MiB tổng lượt tải.</span>
             </label>
+            <label className="grid gap-1 font-bold">
+              Đề gốc (tùy chọn)
+              <input type="file" name="original" accept={DOCUMENTS} className={FIELD} />
+            </label>
             <div>
-              <Button type="submit" variant="primary" disabled={!exam?.questions.length}>
+              <Button type="submit" variant="primary">
                 {pending && <Spinner />}
-                {pending ? "Đang nhận diện…" : "Chạy nhận diện"}
+                {pending ? "Đang nhận diện…" : "Nhận diện"}
               </Button>
             </div>
           </fieldset>
           {error && <p role="alert" className="mt-4 font-bold text-pen-deep">{error}</p>}
         </form>
-        {data && exam && <Results key={data.result.document_id} {...data} questions={exam.questions} />}
+        {data && <Results key={data.result.document_id} {...data} />}
       </BannerSheet>
     </main>
   );

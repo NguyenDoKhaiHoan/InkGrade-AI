@@ -15,7 +15,7 @@ python -m uvicorn app.main:app --host 127.0.0.1 --port 8000
 
 Dùng đường dẫn tuyệt đối cho checkpoint, cấu hình mô hình và danh sách tệp trong manifest. Để cấu hình máy mới, sao chép [manifest mẫu](configs/cv-release-manifest.example.json) và [YAML mẫu](configs/exam-inference.example.yaml) ra thư mục cục bộ. Cập nhật các đường dẫn `C:/inkgrade-models` để trỏ đến bộ mô hình đã được cấp quyền và YAML của máy. Điền SHA-256 viết thường của YAML cuối cùng vào `written.config_sha256`. Pipeline kiểm tra SHA-256 của tệp mô hình theo manifest. Checkpoint và bài làm mẫu được cung cấp qua kho nội bộ có quyền truy cập.
 
-Mở terminal thứ hai tại `frontend/` rồi chạy `npm ci` và `npm run dev -- --host 127.0.0.1`. Chọn **Dùng tài khoản thử**, đăng nhập, mở **Nhận diện**, chọn bộ đề và tải tệp bài làm. FastAPI tạo bản đề dạng văn bản và danh sách đối chiếu câu trong bộ nhớ, dựa trên tiêu đề, số câu và nội dung của bộ đề đã chọn. Với luồng này, OCR dùng số câu trên bài viết tay để đối chiếu.
+Mở terminal thứ hai tại `frontend/` rồi chạy `npm ci` và `npm run dev -- --host 127.0.0.1`. Chọn **Dùng tài khoản thử**, đăng nhập, mở **Nhận diện**, tải tệp bài làm và thêm đề gốc nếu có. Bấm **Nhận diện** để gửi hai ô tệp tới FastAPI.
 
 API này phục vụ kiểm tra cục bộ. Tài khoản thử trên React chạy ở chế độ demo. Giữ cả hai máy chủ trên `127.0.0.1` khi dùng luồng này. Kết quả OCR cần giáo viên đối chiếu và luôn có `grading_eligible: false`.
 
@@ -23,7 +23,9 @@ API này phục vụ kiểm tra cục bộ. Tài khoản thử trên React chạ
 
 `POST /api/cv/recognize` nhận `multipart/form-data`.
 
-Luồng giáo viên gửi các trường `submission` cùng một trường văn bản `exam` (JSON, tối đa 1 MiB). Trường `exam` chứa `id`, `title` và `questions`. Mỗi câu có `id`, `number` và `text`, trong đó `number` là số nguyên từ 1 đến 999. Mã câu và số thứ tự phải duy nhất trong bộ đề. Backend dựng đề tham chiếu và danh sách câu trước khi chạy chế độ `free_form_handwritten_answers`.
+Luồng giáo viên gửi một hoặc nhiều trường `submission` theo thứ tự trang và tối đa một tệp `original` tùy chọn. Cả hai ô chấp nhận PDF, PNG và JPEG. Backend tạo mã lượt nhận diện và kiểm tra bố cục trang. Bố cục trắc nghiệm có các nhóm A–D đủ rõ sẽ đi qua nhánh trắc nghiệm. Với bài viết tay, Backend đối chiếu các số câu đọc được với số câu duy nhất trích từ đề gốc. Khi thiếu thông tin để đối chiếu, giao diện hiển thị số câu OCR quan sát được và dấu hiệu cần kiểm tra.
+
+API cũng tiếp nhận dữ liệu bộ đề có cấu trúc qua trường văn bản `exam` (JSON, tối đa 1 MiB) gửi kèm `submission`. Trường `exam` chứa `id`, `title` và `questions`. Mỗi câu có `id`, `number` và `text`, trong đó `number` là số nguyên từ 1 đến 999. Mã câu và số thứ tự phải duy nhất trong bộ đề.
 
 Các công cụ xử lý tài liệu theo mẫu có thể dùng cùng endpoint với các trường sau.
 

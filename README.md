@@ -41,6 +41,6 @@ Mở `http://localhost:5173`, chọn **Dùng tài khoản thử** rồi **Đăng
 
 ## Nhận diện bài làm bằng CV
 
-Trong mục **Nhận diện**, giáo viên chọn bộ đề đã lưu và tải bài làm dưới dạng ảnh hoặc PDF. FastAPI tạo tài liệu tham chiếu từ các câu hỏi của bộ đề, rồi trả ảnh đánh dấu vùng, văn bản OCR và ứng viên đáp án để đối chiếu. Bản tích hợp chạy cục bộ với checkpoint được cấu hình bên ngoài Git. Luồng lớp học, bộ đề và chấm điểm trên giao diện hiện dùng dữ liệu demo. [Cài đặt và chạy OCR](computer-vision/annotation-tool/README.md)
+Trong mục **Nhận diện**, giáo viên tải bài làm dưới dạng ảnh hoặc PDF và có thể tải thêm đề gốc. FastAPI tự xác định luồng nhận diện, sau đó trả ảnh đánh dấu vùng, văn bản OCR và ứng viên đáp án để đối chiếu. Bản tích hợp chạy cục bộ với checkpoint được cấu hình bên ngoài Git. Luồng lớp học, bộ đề và chấm điểm trên giao diện hiện dùng dữ liệu demo. [Cài đặt và chạy OCR](computer-vision/annotation-tool/README.md)
 
 
