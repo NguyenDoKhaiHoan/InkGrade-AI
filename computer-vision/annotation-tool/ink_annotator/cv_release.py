@@ -558,12 +558,14 @@ class ReleaseService:
             if text:
                 texts.append(text)
             evidence.append({"line_number": index, "text": text or None, "needs_review": needs_review})
-            regions.append(region("answer_region", box))
-            lines.append(region("answer_region", box, text=text or None, engine=engine, confidence=None,
+            bounds = list(box)
+            regions.append(region("answer_region", bounds))
+            lines.append(region("answer_region", bounds, text=text or None, engine=engine, confidence=None,
                                 raw_ocr=raw, token_score=score, ocr_status="needs_review" if needs_review else "recognized"))
         reasons = ["writing_lines_need_review"] if any(line["needs_review"] for line in evidence) else []
-        page["layout"] = [region("question_region", prompt.box)]
-        page["ocr_lines"] = [region("printed_candidate", prompt.box, text=prompt_text, engine=prompt_source,
+        prompt_bounds = list(prompt.box)
+        page["layout"] = [region("question_region", prompt_bounds)]
+        page["ocr_lines"] = [region("printed_candidate", prompt_bounds, text=prompt_text, engine=prompt_source,
                                     confidence=None), *lines]
         page["questions"] = [question(page["page_id"], 1, key=None, text=prompt_text, numbered=False,
                                       raw_text="\n".join(texts) or None,

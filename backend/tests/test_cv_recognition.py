@@ -272,10 +272,15 @@ def test_ruled_paragraph_stays_one_answer_and_marks_uncertain_rows(tmp_path):
 
     engine = SimpleNamespace(recognize_scored_crops=recognize)
     exam = SimpleNamespace(inference_lock=nullcontext(), pipeline=SimpleNamespace(recognizer=None, paddle_recognizer=engine))
-    service = cv.ReleaseService({"mcq": {"layout": {}, "resolver": {}}}, tmp_path, exam_service=exam)
-    result = cv.page_envelope("writing-sample", 1, 850, 980)
-    assert service._ruled_writing(result, image, prompt, "paddleocr")
-    answer, = result["questions"]
+    manifest = {"release_id": "test-rc", "models": {}, "mcq": {"layout": {}, "resolver": {}}}
+    service = cv.ReleaseService(manifest, tmp_path, exam_service=exam)
+    source = cv.InputDocument("synthetic.png", b"scan")
+    result = cv.release_envelope(cv.ReleaseRequest("writing", cv.FREE_FORM, source), manifest)
+    page = cv.page_envelope(result["document_id"], 1, 850, 980)
+    assert service._ruled_writing(page, image, prompt, "paddleocr")
+    result.update(pages=[page], processing_time_ms=0, status="review_required")
+    cv.verify_result(result)
+    answer, = page["questions"]
     assert answer["question_id"] is None
     assert answer["raw_prediction"]["kind"] == "ruled_writing_task"
     assert answer["review_reasons"] == ["writing_lines_need_review"]
