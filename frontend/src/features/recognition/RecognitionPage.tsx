@@ -175,12 +175,12 @@ export function RecognitionPage() {
               Mã đề
               <input name="exam_id" required maxLength={120} className={FIELD} />
             </label>
-            <label className="grid gap-1 font-bold">
-              Dạng bài làm
-              <select name="document_type" value={mode} onChange={(event) => setMode(event.target.value as DocumentType)} className={FIELD}>
+            <div className="grid gap-1 font-bold">
+              <label htmlFor="cv-document-type">Dạng bài làm</label>
+              <select id="cv-document-type" name="document_type" value={mode} onChange={(event) => setMode(event.target.value as DocumentType)} className={FIELD}>
                 {Object.entries(DOCUMENT_TYPES).map(([key, label]) => <option key={key} value={key}>{label}</option>)}
               </select>
-            </label>
+            </div>
             <label className="grid gap-1 font-bold sm:col-span-2">
               Tệp bài làm
               <input type="file" name="submission" accept={DOCUMENTS} required multiple className={FIELD} />
