@@ -27,6 +27,10 @@ Luồng giáo viên gửi một hoặc nhiều trường `submission` theo thứ
 
 Khi nhận ra một đề viết đoạn trên giấy kẻ chấm, OCR tách từng dòng theo đường kẻ và trình bày chung trong một bản chép bài viết. Các dòng độ tin cậy thấp được đánh dấu để đối chiếu trên ảnh. Dòng mà mô hình đọc quá thiếu chắc chắn được giữ chỗ trong bản chép để giáo viên kiểm tra đúng vị trí.
 
+Có thể đặt `INKGRADE_CV_WRITING_MODEL_DIR` thành đường dẫn thư mục mô hình PaddleOCR nhận dạng chữ đã giải nén, có `inference.yml` và các tệp inference đi kèm. Backend dùng mô hình này cho dòng chữ trong bản chép bài viết trên giấy kẻ chấm. `raw_prediction.ocr_model` ghi mô hình đã tạo bản chép để tiện đối chiếu. Nếu mô hình riêng gặp lỗi, OCR chạy tiếp với mô hình trong manifest.
+
+Trên mẫu `ewcce-5.png`, `PP-OCRv6_medium_rec` cho bản chép gần ảnh hơn mô hình tiếng Anh mobile của release. Có thể tải gói inference, giải nén bên ngoài Git và đặt `INKGRADE_CV_WRITING_MODEL_DIR` trước khi khởi động Backend. [Mô hình nhận dạng chữ của PaddleX](https://paddlepaddle.github.io/PaddleX/latest/en/module_usage/tutorials/ocr_modules/text_recognition.html)
+
 API cũng tiếp nhận dữ liệu bộ đề có cấu trúc qua trường văn bản `exam` (JSON, tối đa 1 MiB) gửi kèm `submission`. Trường `exam` chứa `id`, `title` và `questions`. Mỗi câu có `id`, `number` và `text`, trong đó `number` là số nguyên từ 1 đến 999. Mã câu và số thứ tự phải duy nhất trong bộ đề.
 
 Các công cụ xử lý tài liệu theo mẫu có thể dùng cùng endpoint với các trường sau.

@@ -205,7 +205,8 @@ def written_page(source, page):
 class ReleaseService:
     """One instance per worker. The lock serializes access to the existing lazy OCR engines."""
 
-    def __init__(self, manifest, work_root, *, exam_service=None, crop_infer=None, raster_ocr=None, raster_crop_ocr=None):
+    def __init__(self, manifest, work_root, *, exam_service=None, crop_infer=None, raster_ocr=None, raster_crop_ocr=None,
+                 writing_recognizer=None):
         self.manifest = manifest
         self.work_root = Path(work_root)
         self.work_root.mkdir(parents=True, exist_ok=True)
@@ -213,6 +214,7 @@ class ReleaseService:
         self._classifier = crop_infer
         self._raster_ocr = raster_ocr
         self._raster_crop_ocr = raster_crop_ocr
+        self._writing_recognizer = writing_recognizer
         self._lock = RLock()
         self.config = LayoutConfig(**manifest["mcq"]["layout"])
         self.resolver = ResolverPolicy(**manifest["mcq"]["resolver"])
@@ -528,16 +530,33 @@ class ReleaseService:
             return False
         handwriting = self.exam.pipeline.recognizer
         paddle = self.exam.pipeline.paddle_recognizer
-        if paddle is None and handwriting is None:
+        if self._writing_recognizer is None and paddle is None and handwriting is None:
             return False
         prompt_text = prompt.text if is_writing_instruction(prompt.text) else None
         with self.exam.inference_lock:
             images = [pixels for _, pixels in rows]
-            if paddle is not None:
-                predictions = paddle.recognize_scored_crops(images)
-                engine, read_floor, review_floor = "paddleocr", .66, .88
+            predictions = None
+            recognizer = self._writing_recognizer
+            if recognizer is not None:
+                try:
+                    predictions = recognizer.recognize_scored_crops(images)
+                    if len(predictions) != len(images):
+                        raise ValueError("Writing OCR returned a different number of lines")
+                except FAILURES:
+                    logger.exception("Dedicated writing OCR failed; retrying with the release models")
+                    predictions = None
+            if predictions is None:
+                recognizer = paddle
+                if paddle is not None:
+                    predictions = paddle.recognize_scored_crops(images)
+                elif handwriting is not None:
+                    predictions = handwriting.recognize_crops(images)
+                else:
+                    return False
+            if recognizer is not None:
+                engine, read_floor = "paddleocr", .66
+                review_floor = .95 if recognizer is self._writing_recognizer else .88
             else:
-                predictions = handwriting.recognize_crops(images)
                 engine, read_floor, review_floor = "trocr", .57, .75
             if not prompt_text:
                 pixels = crop(image, prompt.box)
@@ -567,9 +586,12 @@ class ReleaseService:
         page["layout"] = [region("question_region", prompt_bounds)]
         page["ocr_lines"] = [region("printed_candidate", prompt_bounds, text=prompt_text, engine=prompt_source,
                                     confidence=None), *lines]
+        prediction = {"kind": "ruled_writing_task", "answer_lines": evidence}
+        if model_name := getattr(recognizer, "model_name", None):
+            prediction["ocr_model"] = model_name
         page["questions"] = [question(page["page_id"], 1, key=None, text=prompt_text, numbered=False,
                                       raw_text="\n".join(texts) or None,
-                                      raw={"kind": "ruled_writing_task", "answer_lines": evidence},
+                                      raw=prediction,
                                       status="answered" if texts else "unknown", boxes=regions, reasons=reasons)]
         return True
 

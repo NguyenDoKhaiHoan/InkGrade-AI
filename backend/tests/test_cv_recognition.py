@@ -241,7 +241,8 @@ def test_automatic_batch_keeps_a_readable_page_after_rejecting_a_bad_file(tmp_pa
     assert progress == [(0, 1), (1, 1)]
 
 
-def test_ruled_paragraph_stays_one_answer_and_marks_uncertain_rows(tmp_path):
+@pytest.mark.parametrize("writing_model", ["release", "dedicated", "unavailable"])
+def test_ruled_paragraph_stays_one_answer_and_marks_uncertain_rows(tmp_path, writing_model):
     cv = pytest.importorskip("ink_annotator.cv_release")
     import cv2
     import numpy as np
@@ -270,10 +271,17 @@ def test_ruled_paragraph_stays_one_answer_and_marks_uncertain_rows(tmp_path):
         return [("A clean line", .93), ("A tentative line", .78), ("Unsupported words", .18),
                 ("Another line", .91), ("Closing line", .92)]
 
-    engine = SimpleNamespace(recognize_scored_crops=recognize)
+    def unavailable(images):
+        raise RuntimeError("Writing recognizer unavailable")
+
+    engine = SimpleNamespace(recognize_scored_crops=recognize, model_name="release-recognizer")
+    dedicated = None
+    if writing_model != "release":
+        dedicated = SimpleNamespace(recognize_scored_crops=recognize if writing_model == "dedicated" else unavailable,
+                                    model_name="writing-recognizer")
     exam = SimpleNamespace(inference_lock=nullcontext(), pipeline=SimpleNamespace(recognizer=None, paddle_recognizer=engine))
     manifest = {"release_id": "test-rc", "models": {}, "mcq": {"layout": {}, "resolver": {}}}
-    service = cv.ReleaseService(manifest, tmp_path, exam_service=exam)
+    service = cv.ReleaseService(manifest, tmp_path, exam_service=exam, writing_recognizer=dedicated)
     source = cv.InputDocument("synthetic.png", b"scan")
     result = cv.release_envelope(cv.ReleaseRequest("writing", cv.FREE_FORM, source), manifest)
     page = cv.page_envelope(result["document_id"], 1, 850, 980)
@@ -283,7 +291,10 @@ def test_ruled_paragraph_stays_one_answer_and_marks_uncertain_rows(tmp_path):
     answer, = page["questions"]
     assert answer["question_id"] is None
     assert answer["raw_prediction"]["kind"] == "ruled_writing_task"
+    assert answer["raw_prediction"]["ocr_model"] == (
+        "writing-recognizer" if writing_model == "dedicated" else "release-recognizer")
     assert answer["review_reasons"] == ["writing_lines_need_review"]
+    assert answer["raw_prediction"]["answer_lines"][0]["needs_review"] == (writing_model == "dedicated")
     assert answer["raw_prediction"]["answer_lines"][1]["needs_review"]
     assert answer["raw_prediction"]["answer_lines"][2]["text"] is None
     assert "Unsupported words" not in answer["raw_recognized_answer"]

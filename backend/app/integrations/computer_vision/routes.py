@@ -62,13 +62,21 @@ def load_service(path: str):
     import cv2
     import torch
     from ink_annotator.cv_release import ReleaseService
+    from ink_annotator.ocr_pipeline import PaddleRecognition
 
     manifest_file = Path(path).resolve(strict=True)
     manifest = json.loads(manifest_file.read_text(encoding="utf-8-sig"))
     work_root = Path(os.environ.get("INKGRADE_CV_WORK_DIR") or "uploads/cv-work")
+    writing_recognizer = None
+    writing_model_dir = os.environ.get("INKGRADE_CV_WRITING_MODEL_DIR")
+    if writing_model_dir:
+        try:
+            writing_recognizer = PaddleRecognition(Path(writing_model_dir).resolve(strict=True), "cpu")
+        except (ImportError, KeyError, TypeError, ValueError, OSError):
+            logger.exception("Could not load optional handwriting recognizer; using the release models")
     torch.set_num_threads(3)
     cv2.setNumThreads(2)
-    return ReleaseService(manifest, work_root)
+    return ReleaseService(manifest, work_root, writing_recognizer=writing_recognizer)
 
 
 async def read_document(file, *, suffixes=DOCUMENT_SUFFIXES, limit=MAX_FILE_BYTES):

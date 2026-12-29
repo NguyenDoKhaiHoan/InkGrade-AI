@@ -180,6 +180,7 @@ class PaddleRecognition:
         model_name = read_yaml(directory / "inference.yml").get("Global", {}).get("model_name")
         if not isinstance(model_name, str) or not model_name.strip():
             raise ValueError("PaddleOCR inference.yml must declare Global.model_name")
+        self.model_name = model_name
         environ.setdefault("PADDLE_PDX_DISABLE_MODEL_SOURCE_CHECK", "True")
         self.engine = Inference(lambda on: TextRecognition(
             model_name=model_name, model_dir=str(directory), device=on,
