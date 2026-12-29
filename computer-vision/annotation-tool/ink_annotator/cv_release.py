@@ -4,6 +4,7 @@ from dataclasses import dataclass, replace
 from hashlib import sha256
 import json
 import logging
+from math import isfinite
 from pathlib import Path
 from statistics import median
 from tempfile import TemporaryDirectory
@@ -24,6 +25,8 @@ from .mcq_focused_ocr import retry_missing_labels
 from .multiple_choice import pdf_lines
 from .ocr_pipeline import load_image
 from .question_numbers import original_question_catalog
+from .recognition import crop
+from .ruled_writing import is_writing_instruction, ruled_line_crops, writing_prompt
 from .schema import inside
 from .unpaired_circle_marks import (REVISION as MCQ_CIRCLE_REVISION, circle_evidence,
                                     circle_evidence_with_crop_jitter, resolve_unpaired_circle,
@@ -142,14 +145,14 @@ def page_envelope(document_id, number, width, height):
 
 
 def question(prefix, index, *, key, text, raw_text=None, raw=None, status="unknown",
-             selected=(), canceled=(), ambiguous=(), boxes=(), confidence=None, reasons=()):
+             selected=(), canceled=(), ambiguous=(), boxes=(), confidence=None, reasons=(), numbered=True):
     return {"candidate_id": f"{prefix}:q{index}", "question_id": str(key) if key is not None else None,
             "question_type": "multiple_choice" if raw_text is None and isinstance(raw, list) else "written",
             "question_text": text, "raw_recognized_answer": raw_text, "raw_prediction": raw,
             "resolved_prediction": {"answer_state": status, "selected_options": list(selected),
                                     "canceled_options": list(canceled), "ambiguous_options": list(ambiguous)},
             "bounding_boxes": list(boxes), "confidence": confidence if confidence is not None else {},
-            "review_reasons": list(dict.fromkeys([*reasons, *([] if key is not None else ["missing_question_id"])])),
+            "review_reasons": list(dict.fromkeys([*reasons, *(["missing_question_id"] if numbered and key is None else [])])),
             "requires_review": True, "grading_eligible": False}
 
 
@@ -499,6 +502,14 @@ class ReleaseService:
             return
 
         page["document_type"] = FREE_FORM
+        if observed:
+            prompt = writing_prompt(observed[0], *image.shape[:2])
+            if prompt is not None:
+                try:
+                    if self._ruled_writing(page, image, prompt, observed[1]):
+                        return
+                except FAILURES:
+                    logger.exception("Ruled writing inference failed on page %s", page["page_number"])
         item = PageInput(staged.path, page["page_number"], question_catalog=catalog)
         try:
             self._written(page, item, doc_id, "free_form_handwritten_answer_sheet",
@@ -510,6 +521,55 @@ class ReleaseService:
             lines, source, _ = observed
             page["ocr_lines"] = [region("printed_candidate", list(line.box), text=line.text, engine=source,
                                         confidence=None) for line in lines]
+
+    def _ruled_writing(self, page, image, prompt, prompt_source):
+        rows = ruled_line_crops(image, prompt.box)
+        if not rows:
+            return False
+        handwriting = self.exam.pipeline.recognizer
+        paddle = self.exam.pipeline.paddle_recognizer
+        if paddle is None and handwriting is None:
+            return False
+        prompt_text = prompt.text if is_writing_instruction(prompt.text) else None
+        with self.exam.inference_lock:
+            images = [pixels for _, pixels in rows]
+            if paddle is not None:
+                predictions = paddle.recognize_scored_crops(images)
+                engine, read_floor, review_floor = "paddleocr", .66, .88
+            else:
+                predictions = handwriting.recognize_crops(images)
+                engine, read_floor, review_floor = "trocr", .57, .75
+            if not prompt_text:
+                pixels = crop(image, prompt.box)
+                if paddle is not None:
+                    candidate, score = paddle.recognize_scored_crops([pixels])[0]
+                    if score is not None and score >= .65 and is_writing_instruction(candidate):
+                        prompt_text, prompt_source = candidate, "paddleocr"
+                if not prompt_text and handwriting is not None:
+                    candidate, score = handwriting.recognize_crops([pixels])[0]
+                    if score is not None and score >= .60 and is_writing_instruction(candidate):
+                        prompt_text, prompt_source = candidate, "trocr"
+        texts, regions, evidence, lines = [], [], [], []
+        for index, ((box, _), (raw, score)) in enumerate(zip(rows, predictions, strict=True), 1):
+            # The token score is an abstention signal, not a calibrated probability.
+            score = float(score) if score is not None and isfinite(score) and 0 <= score <= 1 else None
+            text = raw.strip() if score is not None and score >= read_floor else ""
+            needs_review = not text or score < review_floor
+            if text:
+                texts.append(text)
+            evidence.append({"line_number": index, "text": text or None, "needs_review": needs_review})
+            regions.append(region("answer_region", box))
+            lines.append(region("answer_region", box, text=text or None, engine=engine, confidence=None,
+                                raw_ocr=raw, token_score=score, ocr_status="needs_review" if needs_review else "recognized"))
+        reasons = ["writing_lines_need_review"] if any(line["needs_review"] for line in evidence) else []
+        page["layout"] = [region("question_region", prompt.box)]
+        page["ocr_lines"] = [region("printed_candidate", prompt.box, text=prompt_text, engine=prompt_source,
+                                    confidence=None), *lines]
+        page["questions"] = [question(page["page_id"], 1, key=None, text=prompt_text, numbered=False,
+                                      raw_text="\n".join(texts) or None,
+                                      raw={"kind": "ruled_writing_task", "answer_lines": evidence},
+                                      status="answered" if texts else "unknown", boxes=regions, reasons=reasons)]
+        return True
 
     def _written(self, page, item, doc_id, mode, *, trace_root, traces):
         options, trace = {}, {}

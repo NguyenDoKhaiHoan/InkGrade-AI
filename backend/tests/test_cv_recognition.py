@@ -239,3 +239,46 @@ def test_automatic_batch_keeps_a_readable_page_after_rejecting_a_bad_file(tmp_pa
     assert run["pages"][0]["ocr_lines"][0]["text"] == "Question 1. Write an English sentence."
     assert run["rejected_uploads"][0]["filename"] == "damaged.png"
     assert progress == [(0, 1), (1, 1)]
+
+
+def test_ruled_paragraph_stays_one_answer_and_marks_uncertain_rows(tmp_path):
+    cv = pytest.importorskip("ink_annotator.cv_release")
+    import cv2
+    import numpy as np
+    from contextlib import nullcontext
+    from types import SimpleNamespace
+    from ink_annotator.mcq_layout import TextLine
+    from ink_annotator.ruled_writing import writing_prompt
+
+    image = np.full((980, 850, 3), 255, dtype=np.uint8)
+    for index in range(8):
+        baseline = 244 + 62*index
+        for x in range(105, 738, 7):
+            cv2.circle(image, (x, baseline-x//54), 2, (20, 20, 20), -1)
+        if index < 5:
+            cv2.putText(image, "Some words from a paragraph", (122, baseline-14),
+                        cv2.FONT_HERSHEY_SIMPLEX, 1, (37, 37, 37), 2)
+
+    heading = TextLine((97, 100, 245, 131), "Writing Task")
+    prompt = TextLine((100, 133, 680, 163), "Write a paragraph about your school.")
+    assert writing_prompt([heading, prompt], *image.shape[:2]) is prompt
+    distorted_prompt = TextLine(prompt.box, " a ery")
+    assert writing_prompt([heading, distorted_prompt], *image.shape[:2]) is distorted_prompt
+
+    def recognize(images):
+        assert len(images) == 5
+        return [("A clean line", .93), ("A tentative line", .78), ("Unsupported words", .18),
+                ("Another line", .91), ("Closing line", .92)]
+
+    engine = SimpleNamespace(recognize_scored_crops=recognize)
+    exam = SimpleNamespace(inference_lock=nullcontext(), pipeline=SimpleNamespace(recognizer=None, paddle_recognizer=engine))
+    service = cv.ReleaseService({"mcq": {"layout": {}, "resolver": {}}}, tmp_path, exam_service=exam)
+    result = cv.page_envelope("writing-sample", 1, 850, 980)
+    assert service._ruled_writing(result, image, prompt, "paddleocr")
+    answer, = result["questions"]
+    assert answer["question_id"] is None
+    assert answer["raw_prediction"]["kind"] == "ruled_writing_task"
+    assert answer["review_reasons"] == ["writing_lines_need_review"]
+    assert answer["raw_prediction"]["answer_lines"][1]["needs_review"]
+    assert answer["raw_prediction"]["answer_lines"][2]["text"] is None
+    assert "Unsupported words" not in answer["raw_recognized_answer"]

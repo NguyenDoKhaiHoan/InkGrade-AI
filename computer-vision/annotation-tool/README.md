@@ -25,6 +25,8 @@ Giao diện gửi `multipart/form-data` tới `POST /api/cv/jobs`. Backend trả
 
 Luồng giáo viên gửi một hoặc nhiều trường `submission` theo thứ tự trang và tối đa một tệp `original` tùy chọn. Cả hai ô chấp nhận PDF, PNG và JPEG. Backend chọn cách nhận diện trên từng trang và thử hai phương pháp căn chỉnh trước khi chuyển sang đọc trực tiếp từ bài làm. Tọa độ từ đề gốc được sử dụng sau khi phép căn chỉnh vượt qua kiểm tra hình học và độ khớp nét in. Với bài viết tay, Backend đối chiếu số câu đọc được với số câu duy nhất trích từ đề gốc. Kết quả vẫn hiển thị chữ đọc được khi chưa khớp số câu. Tệp hỏng được đánh dấu riêng để người dùng xem các trang còn lại.
 
+Khi nhận ra một đề viết đoạn trên giấy kẻ chấm, OCR tách từng dòng theo đường kẻ và trình bày chung trong một bản chép bài viết. Các dòng độ tin cậy thấp được đánh dấu để đối chiếu trên ảnh. Dòng mà mô hình đọc quá thiếu chắc chắn được giữ chỗ trong bản chép để giáo viên kiểm tra đúng vị trí.
+
 API cũng tiếp nhận dữ liệu bộ đề có cấu trúc qua trường văn bản `exam` (JSON, tối đa 1 MiB) gửi kèm `submission`. Trường `exam` chứa `id`, `title` và `questions`. Mỗi câu có `id`, `number` và `text`, trong đó `number` là số nguyên từ 1 đến 999. Mã câu và số thứ tự phải duy nhất trong bộ đề.
 
 Các công cụ xử lý tài liệu theo mẫu có thể dùng cùng endpoint với các trường sau.

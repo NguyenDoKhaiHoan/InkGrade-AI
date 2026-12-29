@@ -11,7 +11,11 @@ type Candidate = {
   question_id: string | null;
   question_text: string | null;
   raw_recognized_answer: string | null;
-  raw_prediction?: { detected_question_number?: string | null } | unknown[] | null;
+  raw_prediction?: {
+    detected_question_number?: string | null;
+    kind?: "ruled_writing_task";
+    answer_lines?: { line_number: number; text: string | null; needs_review?: boolean }[];
+  } | unknown[] | null;
   resolved_prediction: { answer_state: string; selected_options: string[]; canceled_options: string[]; ambiguous_options: string[] };
   review_reasons: string[];
 };
@@ -67,6 +71,7 @@ const WARNINGS: Record<string, string> = {
   auto_original_page_count_mismatch: "Chưa ghép được các trang với đề gốc theo thứ tự. Hệ thống đã xử lý từng trang riêng.",
   auto_reference_fallback: "Trang này được nhận diện trực tiếp vì chưa căn được với đề gốc.",
   auto_written_fallback: "Đã chuyển sang đọc chữ và số câu trên trang này.",
+  writing_lines_need_review: "Đối chiếu các dòng được đánh dấu với ảnh bài làm.",
 };
 const DOCUMENTS = ".pdf,.png,.jpg,.jpeg";
 const MAX_FILES = 8;
@@ -175,9 +180,11 @@ function Results({ result, previews }: RecognitionResponse) {
       {result.pages.map((page) => {
         const preview = previews.find((item) => item.page_number === page.page_number);
         const lines = page.ocr_lines.flatMap(({ text }) => text ? [text] : []);
+        const isWritingTask = page.questions.some(({ raw_prediction: raw }) =>
+          raw && !Array.isArray(raw) && raw.kind === "ruled_writing_task");
         const reasons = page.review_reasons.filter((reason) =>
           reason !== "registration_failed" || !page.review_reasons.includes("auto_reference_fallback"));
-        const summary = page.questions.length ? `${page.questions.length} câu nhận diện`
+        const summary = isWritingTask ? "Bài viết" : page.questions.length ? `${page.questions.length} câu nhận diện`
           : lines.length ? `${lines.length} dòng OCR` : "Chưa đọc được nội dung";
         return (
           <details key={page.page_id} open={page.page_number === 1} className="rounded-3xl border border-line bg-white p-5">
@@ -195,21 +202,30 @@ function Results({ result, previews }: RecognitionResponse) {
                   const answer = question.raw_recognized_answer || selected_options.join(", ");
                   const raw = question.raw_prediction;
                   const detected = raw && !Array.isArray(raw) ? raw.detected_question_number : null;
-                  const label = question.question_id ? `Câu ${question.question_id}`
+                  const writingLines = raw && !Array.isArray(raw) && raw.kind === "ruled_writing_task" ? raw.answer_lines : null;
+                  const label = writingLines ? "Bản chép bài viết" : question.question_id ? `Câu ${question.question_id}`
                     : detected ? `Câu ${detected} · cần đối chiếu` : "Chưa khớp số câu";
                   return (
                     <article key={question.candidate_id} className="rounded-xl border border-line p-3 [overflow-wrap:anywhere]">
                       <h3 className="font-extrabold">{label}</h3>
                       {question.question_text && <p>{question.question_text}</p>}
-                      <p className="text-sm font-bold text-pen-deep">{STATES[answer_state] ?? answer_state}</p>
-                      {answer && <p className="whitespace-pre-wrap">{answer}</p>}
+                      {!writingLines && <p className="text-sm font-bold text-pen-deep">{STATES[answer_state] ?? answer_state}</p>}
+                      {writingLines ? (
+                        <div className="mt-2 grid gap-1">
+                          {writingLines.map((line) => (
+                            <p key={line.line_number} className={`m-0 whitespace-pre-wrap ${line.needs_review ? "rounded-sm bg-doubt-bg px-1 text-doubt-text" : ""}`}>
+                              {line.text ?? `Dòng ${line.line_number} cần đối chiếu`}
+                            </p>
+                          ))}
+                        </div>
+                      ) : answer && <p className="whitespace-pre-wrap">{answer}</p>}
                       {!!canceled_options.length && <p className="text-sm">Đã gạch: {canceled_options.join(", ")}</p>}
                       {!!ambiguous_options.length && <p className="text-sm">Chưa rõ: {ambiguous_options.join(", ")}</p>}
-                      {!!question.review_reasons.length && <p className="text-sm text-muted">{question.review_reasons.join(" · ")}</p>}
+                      {!!question.review_reasons.length && <p className="text-sm text-muted">{question.review_reasons.map((reason) => WARNINGS[reason] ?? reason).join(" · ")}</p>}
                     </article>
                   );
                 })}
-                {!!lines.length && (
+                {!isWritingTask && !!lines.length && (
                   <details open={page.questions.length === 0}>
                     <summary className="cursor-pointer font-bold">Văn bản OCR theo dòng</summary>
                     <p className="mt-2 whitespace-pre-wrap [overflow-wrap:anywhere]">{lines.join("\n")}</p>

@@ -185,11 +185,15 @@ class PaddleRecognition:
             model_name=model_name, model_dir=str(directory), device=on,
             enable_mkldnn=False, cpu_threads=4), paddle_device(device))
 
-    def recognize_crops(self, images):
+    def recognize_scored_crops(self, images):
         if not images:
             return []
         return self.engine.run(lambda model, _: [
-            result["rec_text"] for result in model.predict(images, batch_size=4)])
+            (result["rec_text"], float(score) if (score := result.get("rec_score")) is not None else None)
+            for result in model.predict(images, batch_size=4)])
+
+    def recognize_crops(self, images):
+        return [text for text, _ in self.recognize_scored_crops(images)]
 
 
 class OcrPipeline:
