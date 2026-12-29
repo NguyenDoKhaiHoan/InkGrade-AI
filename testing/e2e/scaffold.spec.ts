@@ -5,9 +5,12 @@ for (const withOriginal of [false, true]) {
     await page.route("**/api/cv/recognize", async (route) => {
       expect(route.request().method()).toBe("POST");
       const form = route.request().postData() ?? "";
-      expect([...form.matchAll(/Content-Disposition: form-data; name="([^"]+)"/g)].map((match) => match[1])).toEqual(withOriginal ? ["submission", "original"] : ["submission"]);
+      expect([...form.matchAll(/Content-Disposition: form-data; name="([^"]+)"/g)].map((match) => match[1]))
+        .toEqual(withOriginal ? ["submission", "submission", "original"] : ["submission", "submission"]);
       expect(form).toContain("scan.png");
-      if (withOriginal) expect(form).toContain("exam.pdf");
+      expect(form.indexOf("scan.png")).toBeLessThan(form.indexOf("scan-next.png"));
+      expect(form).not.toContain("discard.png");
+      expect(form.includes("exam.pdf")).toBe(withOriginal);
       await route.fulfill({
         json: {
           result: {
@@ -35,6 +38,7 @@ for (const withOriginal of [false, true]) {
         },
       });
     });
+    if (!withOriginal) await page.setViewportSize({ width: 390, height: 844 });
     await page.goto("/");
     await page.getByRole("button", { name: "Dùng tài khoản thử" }).click();
     await page.getByRole("button", { name: "Đăng nhập", exact: true }).click();
@@ -42,9 +46,23 @@ for (const withOriginal of [false, true]) {
     await expect(page.getByRole("heading", { name: "Nhận diện bài làm" })).toBeVisible();
     await expect(page.locator('input[type="file"]')).toHaveCount(2);
     await expect(page.getByRole("combobox")).toHaveCount(0);
-    await page.getByLabel("Tệp bài làm").setInputFiles({ name: "scan.png", mimeType: "image/png", buffer: Buffer.from("test") });
-    if (withOriginal) await page.getByLabel("Đề gốc (tùy chọn)").setInputFiles({ name: "exam.pdf", mimeType: "application/pdf", buffer: Buffer.from("test") });
-    await page.getByRole("button", { name: "Nhận diện", exact: true }).click();
+    const recognizeButton = page.getByRole("button", { name: "Nhận diện", exact: true });
+    const submissionInput = page.getByLabel("Tệp bài làm");
+    const discard = { name: "discard.png", mimeType: "image/png", buffer: Buffer.from("test") };
+    await expect(recognizeButton).toBeDisabled();
+    await submissionInput.setInputFiles(discard);
+    await page.getByRole("button", { name: "Xóa discard.png" }).click();
+    await expect(recognizeButton).toBeDisabled();
+    await submissionInput.setInputFiles([{ ...discard, name: "scan.png" }, discard]);
+    await page.getByRole("button", { name: "Xóa discard.png" }).click();
+    await expect(page.getByText("scan.png", { exact: true })).toBeVisible();
+    await submissionInput.setInputFiles({ ...discard, name: "scan-next.png" });
+    await page.getByLabel("Đề gốc (tùy chọn)").setInputFiles({ name: "exam.pdf", mimeType: "application/pdf", buffer: Buffer.from("test") });
+    if (!withOriginal) {
+      await page.getByRole("button", { name: "Xóa exam.pdf" }).click();
+      await expect(page.getByText("exam.pdf", { exact: true })).toHaveCount(0);
+    }
+    await recognizeButton.click();
     await expect(page.getByRole("heading", { name: "Kết quả OCR cần kiểm tra" })).toBeVisible();
     await expect(page.getByRole("heading", { name: withOriginal ? "Câu 1" : "Câu 1 · cần đối chiếu", exact: true })).toBeVisible();
     await expect(page.getByText("The student answer", { exact: true })).toBeVisible();

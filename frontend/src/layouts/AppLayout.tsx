@@ -82,7 +82,7 @@ const NAV = [
 
 function navClass(theme: PageTheme) {
   return ({ isActive }: { isActive: boolean }) =>
-    `flex min-h-14 flex-col items-center justify-center gap-0.5 rounded-2xl px-1 text-[13px] no-underline lg:min-h-12 lg:flex-row lg:justify-start lg:gap-3 lg:px-3.5 lg:text-base ${
+    `flex min-h-14 flex-col items-center justify-center gap-0.5 rounded-2xl px-0.5 text-[13px] whitespace-nowrap no-underline max-[359px]:text-[11px] lg:min-h-12 lg:flex-row lg:justify-start lg:gap-3 lg:px-3.5 lg:text-base ${
       isActive ? `bg-white font-extrabold ${theme.text} ${theme.glow}` : "font-bold text-ink hover:bg-white/60"
     }`;
 }

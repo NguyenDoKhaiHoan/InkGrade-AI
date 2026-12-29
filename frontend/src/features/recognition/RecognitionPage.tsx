@@ -1,9 +1,9 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { Button } from "../../components/Button";
-import { BannerSheet, PageBanner } from "../../components/PageBanner";
 import { Spinner } from "../../components/StatusViews";
 import { API_BASE_URL } from "../../config";
 import { PAGE_CONTAINER } from "../../layouts/pageTheme";
+import { formatBytes } from "../../utils/format";
 
 type ProcessingError = { stage: string; code: string };
 type Candidate = {
@@ -57,7 +57,86 @@ const WARNINGS: Record<string, string> = {
   auto_original_questions_unavailable: "Chưa đọc được số câu trên đề gốc. Hãy kiểm tra kết quả OCR của bài làm.",
 };
 const DOCUMENTS = ".pdf,.png,.jpg,.jpeg";
-const FIELD = "min-h-11 w-full min-w-0 rounded-xl border border-line bg-white px-3 py-2 text-ink";
+const MAX_FILES = 8;
+const MIB = 1024 ** 2;
+
+type FileSlot = "submission" | "original";
+type SelectedFile = { id: number; file: File };
+
+function FilePicker({ slot, files, onPick, onRemove }: {
+  slot: FileSlot;
+  files: SelectedFile[];
+  onPick: (files: File[]) => void;
+  onRemove: (id: number) => void;
+}) {
+  const input = useRef<HTMLInputElement>(null);
+  const isSubmission = slot === "submission";
+  const title = isSubmission ? "Tệp bài làm" : "Đề gốc (tùy chọn)";
+  const action = isSubmission
+    ? files.length ? "Thêm tệp bài làm" : "Chọn tệp bài làm"
+    : files.length ? "Đổi tệp đề gốc" : "Chọn tệp đề gốc";
+
+  return (
+    <div className="min-w-0 rounded-2xl border border-card-edge bg-white p-4 sm:p-5">
+      <h2 id={`recognition-${slot}-title`} className="m-0 text-lg font-extrabold">{title}</h2>
+      <p id={`recognition-${slot}-hint`} className="mt-1 text-sm text-muted">
+        {isSubmission ? "Tối đa 8 trang theo thứ tự của một bài làm." : "Dùng để đối chiếu câu hỏi trên bài làm."}
+      </p>
+      <div className="mt-4">
+        <input
+          ref={input}
+          id={`recognition-${slot}`}
+          type="file"
+          name={slot}
+          className="peer sr-only"
+          aria-labelledby={`recognition-${slot}-title`}
+          aria-describedby={`recognition-${slot}-hint`}
+          aria-required={isSubmission}
+          accept={DOCUMENTS}
+          multiple={isSubmission}
+          onChange={(event) => {
+            const picked = Array.from(event.currentTarget.files ?? []);
+            event.currentTarget.value = "";
+            if (picked.length) onPick(picked);
+          }}
+        />
+        <label
+          htmlFor={`recognition-${slot}`}
+          className={`flex min-h-14 cursor-pointer items-center justify-center gap-2.5 rounded-xl border border-dashed px-3 py-2 text-center font-extrabold transition-colors peer-disabled:cursor-not-allowed peer-disabled:opacity-60 peer-focus-visible:outline-3 peer-focus-visible:outline-offset-2 peer-focus-visible:outline-hand ${
+            isSubmission ? "border-exams/45 bg-exams-pale/55 text-exams-deep hover:bg-exams-pale" : "border-line bg-tint text-ink hover:bg-tint-2"
+          }`}
+        >
+          <span aria-hidden="true" className="grid size-8 shrink-0 place-items-center rounded-lg bg-white text-xl leading-none">+</span>
+          {action}
+        </label>
+      </div>
+      {files.length > 0 && (
+        <ul aria-label={isSubmission ? "Bài làm đã chọn" : "Đề gốc đã chọn"} className="mt-3 grid list-none gap-2 p-0">
+          {files.map(({ id, file }) => (
+            <li key={id} className="flex min-w-0 items-center gap-2 rounded-xl border border-card-edge bg-canvas px-3 py-1.5">
+              <div className="min-w-0 flex-1">
+                <p className="m-0 text-sm font-bold [overflow-wrap:anywhere]">{file.name}</p>
+                <p className="m-0 text-xs text-muted">{formatBytes(file.size)}</p>
+              </div>
+              <button
+                type="button"
+                aria-label={`Xóa ${file.name}`}
+                title={`Xóa ${file.name}`}
+                onClick={() => {
+                  onRemove(id);
+                  input.current?.focus();
+                }}
+                className="grid size-11 shrink-0 place-items-center rounded-full bg-chip/75 text-2xl leading-none text-ink transition-colors hover:bg-pen-soft hover:text-pen-deep disabled:opacity-50"
+              >
+                <span aria-hidden="true">×</span>
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
+  );
+}
 
 function ProcessingErrors({ errors }: { errors: ProcessingError[] }) {
   if (!errors.length) return null;
@@ -122,24 +201,46 @@ function Results({ result, previews }: RecognitionResponse) {
 }
 
 export function RecognitionPage() {
+  const [files, setFiles] = useState<Record<FileSlot, SelectedFile[]>>({ submission: [], original: [] });
   const [pending, setPending] = useState(false);
   const [error, setError] = useState("");
   const [data, setData] = useState<RecognitionResponse | null>(null);
+  const nextFileId = useRef(0);
   const activeRequest = useRef<AbortController | null>(null);
   useEffect(() => () => activeRequest.current?.abort(), []);
 
-  async function submit(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    if (activeRequest.current) return;
-    const form = new FormData(event.currentTarget);
-    const files = form.getAll("submission");
-    if (files.length > 8) {
-      setError("Chọn tối đa 8 tệp bài làm.");
-      setData(null);
+  function updateFiles(slot: FileSlot, selection: SelectedFile[]) {
+    setFiles((current) => ({ ...current, [slot]: selection }));
+    setError("");
+    setData(null);
+  }
+
+  function pickFiles(slot: FileSlot, picked: File[]) {
+    if (slot === "submission" && files.submission.length + picked.length > MAX_FILES) {
+      setError(`Chọn tối đa ${MAX_FILES} tệp bài làm.`);
       return;
     }
-    const original = form.get("original");
-    if (original instanceof File && !original.name) form.delete("original");
+    const invalid = picked.find((file) => file.size === 0 || file.size > 24 * MIB || !/\.(?:pdf|png|jpe?g)$/i.test(file.name));
+    if (invalid) {
+      setError(`Tệp “${invalid.name}” phải là PDF, PNG hoặc JPEG, có nội dung và tối đa 24 MiB.`);
+      return;
+    }
+    const added = picked.map((file) => ({ id: nextFileId.current++, file }));
+    const selection = slot === "submission" ? [...files.submission, ...added] : added;
+    const other = slot === "submission" ? files.original : files.submission;
+    if ([...selection, ...other].reduce((total, { file }) => total + file.size, 0) > 96 * MIB) {
+      setError("Tổng dung lượng tệp tải lên tối đa 96 MiB.");
+      return;
+    }
+    updateFiles(slot, selection);
+  }
+
+  async function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (activeRequest.current || !files.submission.length) return;
+    const form = new FormData();
+    for (const { file } of files.submission) form.append("submission", file);
+    if (files.original[0]) form.set("original", files.original[0].file);
     const controller = new AbortController();
     activeRequest.current = controller;
     setError("");
@@ -165,30 +266,33 @@ export function RecognitionPage() {
 
   return (
     <main id="noi-dung" className={PAGE_CONTAINER}>
-      <PageBanner theme="exams" title="Nhận diện bài làm" />
-      <BannerSheet>
-        <form onSubmit={submit} aria-busy={pending} className="rounded-3xl border border-line bg-white p-5 sm:p-7">
-          <fieldset disabled={pending} className="grid min-w-0 gap-4">
-            <label className="grid gap-1 font-bold">
-              Tệp bài làm
-              <input type="file" name="submission" accept={DOCUMENTS} required multiple className={FIELD} />
-              <span className="text-sm font-normal text-muted">PDF, PNG hoặc JPEG theo thứ tự trang. Tối đa 8 trang, 24 MiB mỗi tệp và 96 MiB tổng lượt tải.</span>
-            </label>
-            <label className="grid gap-1 font-bold">
-              Đề gốc (tùy chọn)
-              <input type="file" name="original" accept={DOCUMENTS} className={FIELD} />
-            </label>
-            <div>
-              <Button type="submit" variant="primary">
-                {pending && <Spinner />}
-                {pending ? "Đang nhận diện…" : "Nhận diện"}
-              </Button>
-            </div>
-          </fieldset>
-          {error && <p role="alert" className="mt-4 font-bold text-pen-deep">{error}</p>}
-        </form>
-        {data && <Results key={data.result.document_id} {...data} />}
-      </BannerSheet>
+      <header className="rounded-[28px] bg-linear-to-r from-exams-dark to-exams px-6 py-6 text-white shadow-sm sm:px-8 sm:py-8">
+        <h1 className="m-0 font-display text-3xl leading-tight font-extrabold sm:text-4xl">Nhận diện bài làm</h1>
+      </header>
+      <form onSubmit={submit} aria-busy={pending} className="min-w-0 rounded-[28px] border border-card-edge bg-white p-4 shadow-sm sm:p-6">
+        <fieldset disabled={pending} className="grid min-w-0 gap-4">
+          <div className="grid gap-4 md:grid-cols-2">
+            {(["submission", "original"] as const).map((slot) => (
+              <FilePicker
+                key={slot}
+                slot={slot}
+                files={files[slot]}
+                onPick={(picked) => pickFiles(slot, picked)}
+                onRemove={(id) => updateFiles(slot, files[slot].filter((item) => item.id !== id))}
+              />
+            ))}
+          </div>
+          {error && <p role="alert" className="m-0 rounded-xl bg-tint-2 px-4 py-3 text-sm font-bold text-pen-deep">{error}</p>}
+          <div className="flex flex-col gap-3 border-t border-card-edge pt-4 sm:flex-row sm:items-center sm:justify-between">
+            <p className="m-0 text-sm text-muted">PDF, PNG hoặc JPEG · 24 MiB/tệp, 96 MiB/lượt</p>
+            <Button type="submit" variant="primary" disabled={pending || files.submission.length === 0} className="self-stretch sm:self-auto">
+              {pending && <Spinner />}
+              {pending ? "Đang nhận diện…" : "Nhận diện"}
+            </Button>
+          </div>
+        </fieldset>
+      </form>
+      {data && <Results key={data.result.document_id} {...data} />}
     </main>
   );
 }
