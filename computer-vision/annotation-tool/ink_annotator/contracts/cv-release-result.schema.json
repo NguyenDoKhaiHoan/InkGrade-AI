@@ -19,6 +19,8 @@
     "processing_time_ms": {"type": "number", "minimum": 0},
     "model_versions": {"type": "object", "additionalProperties": {"type": "string"}},
     "warnings": {"type": "array", "uniqueItems": true, "items": {"type": "string"}},
+    "rejected_uploads": {"type": "array", "items": {"type": "object", "required": ["file_index", "filename", "code"],
+      "properties": {"file_index": {"type": "integer", "minimum": 1}, "filename": {"type": "string"}, "code": {"type": "string"}}}},
     "processing_errors": {"$ref": "#/$defs/errors"},
     "pages": {"type": "array", "items": {"$ref": "#/$defs/page"}}
   },
@@ -59,6 +61,7 @@
       "type": "object",
       "required": ["page_id", "page_number", "image_width", "image_height", "layout", "ocr_lines", "questions", "processing_errors", "processing_time_ms", "review_reasons", "requires_review"],
       "properties": {"page_id": {"type": "string"}, "page_number": {"type": "integer", "minimum": 1},
+                     "document_type": {"enum": ["template_based_multiple_choice", "template_based_written_answers", "free_form_handwritten_answers", "template_free_multiple_choice"]},
                      "source_document": {"type": "object", "required": ["file_index", "filename", "page_number"],
                        "properties": {"file_index": {"type": "integer", "minimum": 1},
                                       "filename": {"type": "string"},

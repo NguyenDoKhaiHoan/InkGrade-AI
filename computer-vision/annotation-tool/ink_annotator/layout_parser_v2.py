@@ -340,11 +340,17 @@ def registration_quality(template, submission, matrix):
     return float(np.mean(distance[warped] <= max(2., .004*max(h, w))))
 
 
-def project_layout(template, submission, layout, *, support_floor=.65):
+def project_layout(template, submission, layout, *, support_floor=.65, retry_alignment=False):
     """Project a parsed original or independently approved metadata to a submission."""
     matrix, warnings = register(template, submission)
     support = registration_quality(template, submission, matrix) if matrix is not None else None
-    audit = {"success": matrix is not None and support >= support_floor, "print_support": support,
+    method = "orb"
+    if retry_alignment and (support is None or support < support_floor):
+        alternate, alternate_warnings = register(template, submission, method="sift")
+        alternate_support = registration_quality(template, submission, alternate) if alternate is not None else None
+        if alternate_support is not None and (support is None or alternate_support > support):
+            matrix, support, warnings, method = alternate, alternate_support, alternate_warnings, "sift"
+    audit = {"success": matrix is not None and support >= support_floor, "print_support": support, "method": method,
              "homography": matrix.tolist() if matrix is not None else None, "warnings": list(warnings)}
     if not audit["success"]:
         if matrix is not None:

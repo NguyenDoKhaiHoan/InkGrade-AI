@@ -19,10 +19,12 @@ type RecognitionResult = {
   document_id: string;
   status: "review_required" | "blocked";
   warnings?: string[];
+  rejected_uploads?: { filename: string; file_index: number }[];
   processing_errors: ProcessingError[];
   pages: {
     page_id: string;
     page_number: number;
+    source_document?: { filename: string; page_number: number };
     questions: Candidate[];
     ocr_lines: { text?: string | null }[];
     processing_errors: ProcessingError[];
@@ -33,6 +35,12 @@ type RecognitionResponse = {
   result: RecognitionResult;
   previews: { page_number: number; jpeg_base64: string }[];
 };
+type RecognitionJob = {
+  status: "queued" | "processing" | "completed" | "failed";
+  processed_pages: number;
+  total_pages: number | null;
+  error: string | null;
+} & Partial<RecognitionResponse>;
 
 const STATES: Record<string, string> = {
   answered: "Có câu trả lời",
@@ -55,6 +63,10 @@ const ERRORS: Record<string, string> = {
 const WARNINGS: Record<string, string> = {
   auto_layout_detection_failed: "Một số trang không đủ dữ liệu để xác định bố cục tự động.",
   auto_original_questions_unavailable: "Chưa đọc được số câu trên đề gốc. Hãy kiểm tra kết quả OCR của bài làm.",
+  auto_invalid_original_document: "Không đọc được đề gốc. Hệ thống đã thử nhận diện trực tiếp trên bài làm.",
+  auto_original_page_count_mismatch: "Chưa ghép được các trang với đề gốc theo thứ tự. Hệ thống đã xử lý từng trang riêng.",
+  auto_reference_fallback: "Trang này được nhận diện trực tiếp vì chưa căn được với đề gốc.",
+  auto_written_fallback: "Đã chuyển sang đọc chữ và số câu trên trang này.",
 };
 const DOCUMENTS = ".pdf,.png,.jpg,.jpeg";
 const MAX_FILES = 8;
@@ -154,18 +166,26 @@ function Results({ result, previews }: RecognitionResponse) {
         {result.status === "review_required" ? "Kết quả OCR cần kiểm tra" : "Chưa có kết quả đủ để đối chiếu"}
       </h2>
       <ProcessingErrors errors={result.processing_errors} />
+      {result.rejected_uploads?.map((file) => (
+        <p key={file.file_index} className="rounded-xl bg-tint-2 px-4 py-2 text-sm text-pen-deep">
+          Không đọc được tệp {file.filename}.
+        </p>
+      ))}
       {result.warnings?.map((warning) => <p key={warning} className="text-sm text-muted">{WARNINGS[warning] ?? warning}</p>)}
       {result.pages.map((page) => {
         const preview = previews.find((item) => item.page_number === page.page_number);
         const lines = page.ocr_lines.flatMap(({ text }) => text ? [text] : []);
         return (
           <details key={page.page_id} open={page.page_number === 1} className="rounded-3xl border border-line bg-white p-5">
-            <summary className="cursor-pointer font-extrabold">Trang {page.page_number} · {page.questions.length} câu nhận diện</summary>
+            <summary className="cursor-pointer font-extrabold">
+              Trang {page.page_number} · {page.questions.length} câu nhận diện
+              {page.source_document && <span className="ml-2 break-all text-sm font-normal text-muted">{page.source_document.filename}</span>}
+            </summary>
             <div className="mt-4 grid gap-5 xl:grid-cols-2">
               {preview && <img src={`data:image/jpeg;base64,${preview.jpeg_base64}`} alt={`Vùng nhận diện trên trang ${page.page_number}`} className="h-auto w-full rounded-xl border border-line" />}
               <div className="flex min-w-0 flex-col gap-3">
                 <ProcessingErrors errors={page.processing_errors} />
-                {!!page.review_reasons.length && <p className="break-words text-sm text-muted">{page.review_reasons.join(" · ")}</p>}
+                {!!page.review_reasons.length && <p className="break-words text-sm text-muted">{page.review_reasons.map((reason) => WARNINGS[reason] ?? ERRORS[reason] ?? reason).join(" · ")}</p>}
                 {page.questions.map((question) => {
                   const { answer_state, selected_options, canceled_options, ambiguous_options } = question.resolved_prediction;
                   const answer = question.raw_recognized_answer || selected_options.join(", ");
@@ -205,6 +225,7 @@ export function RecognitionPage() {
   const [pending, setPending] = useState(false);
   const [error, setError] = useState("");
   const [data, setData] = useState<RecognitionResponse | null>(null);
+  const [status, setStatus] = useState("");
   const nextFileId = useRef(0);
   const activeRequest = useRef<AbortController | null>(null);
   useEffect(() => () => activeRequest.current?.abort(), []);
@@ -246,14 +267,33 @@ export function RecognitionPage() {
     setError("");
     setData(null);
     setPending(true);
+    setStatus("Đang tải tệp…");
     try {
-      const response = await fetch(`${API_BASE_URL}/cv/recognize`, { method: "POST", body: form, signal: controller.signal });
-      if (!response.ok) {
-        const body = await response.json().catch(() => null);
-        throw new Error(typeof body?.detail === "string" ? body.detail : `Backend trả lỗi HTTP ${response.status}.`);
+      const { signal } = controller;
+      const job = await cvResponse<{ job_id: string }>(`${API_BASE_URL}/cv/jobs`, { method: "POST", body: form, signal });
+      setStatus("Đang chờ xử lý…");
+      let connectionFailures = 0;
+      for (;;) {
+        await new Promise((resolve) => window.setTimeout(resolve, 1200));
+        signal.throwIfAborted();
+        let progress: RecognitionJob;
+        try {
+          progress = await cvResponse(`${API_BASE_URL}/cv/jobs/${encodeURIComponent(job.job_id)}`, { signal });
+          connectionFailures = 0;
+        } catch (cause) {
+          if (!(cause instanceof TypeError) || signal.aborted || ++connectionFailures >= 10) throw cause;
+          setStatus("Đang kết nối lại để lấy kết quả…");
+          continue;
+        }
+        if (progress.status === "failed") throw new Error(progress.error ?? "Lượt nhận diện gặp lỗi.");
+        if (progress.status === "completed") {
+          if (!progress.result || !progress.previews) throw new Error("Backend trả kết quả không đầy đủ.");
+          setData({ result: progress.result, previews: progress.previews });
+          break;
+        }
+        setStatus(progress.status === "queued" ? "Đang chờ xử lý…" : progress.total_pages
+          ? `Đã xử lý ${progress.processed_pages}/${progress.total_pages} trang.` : "Đang chuẩn bị tài liệu…");
       }
-      const body: RecognitionResponse = await response.json();
-      setData(body);
     } catch (cause) {
       if (!controller.signal.aborted) {
         setError(cause instanceof TypeError ? "Không kết nối được Backend OCR." : (cause as Error).message);
@@ -284,7 +324,9 @@ export function RecognitionPage() {
           </div>
           {error && <p role="alert" className="m-0 rounded-xl bg-tint-2 px-4 py-3 text-sm font-bold text-pen-deep">{error}</p>}
           <div className="flex flex-col gap-3 border-t border-card-edge pt-4 sm:flex-row sm:items-center sm:justify-between">
-            <p className="m-0 text-sm text-muted">PDF, PNG hoặc JPEG · 24 MiB/tệp, 96 MiB/lượt</p>
+            <p className="m-0 text-sm text-muted" role="status">
+              {pending ? status : "PDF, PNG hoặc JPEG · 24 MiB/tệp, 96 MiB/lượt"}
+            </p>
             <Button type="submit" variant="primary" disabled={pending || files.submission.length === 0} className="self-stretch sm:self-auto">
               {pending && <Spinner />}
               {pending ? "Đang nhận diện…" : "Nhận diện"}
@@ -295,4 +337,14 @@ export function RecognitionPage() {
       {data && <Results key={data.result.document_id} {...data} />}
     </main>
   );
+}
+
+async function cvResponse<T>(url: string, options: RequestInit): Promise<T> {
+  const response = await fetch(url, options);
+  const body = await response.json().catch(() => null);
+  if (!response.ok) {
+    throw new Error(typeof body?.detail === "string" ? body.detail : `Backend trả lỗi HTTP ${response.status}.`);
+  }
+  if (!body) throw new Error("Không đọc được phản hồi từ Backend OCR.");
+  return body;
 }

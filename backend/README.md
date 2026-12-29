@@ -21,4 +21,4 @@ python -m uvicorn app.main:app --reload
 
 `GET /health` trả về `{"status":"ok"}` khi ứng dụng phục vụ HTTP. Kiểm thử không cần kết nối database.
 
-`POST /api/cv/recognize` chạy Ink Annotator cho trang **Nhận diện**, khi có `INKGRADE_CV_MANIFEST` và bộ phụ thuộc `requirements-cv.txt`. [Khởi động CV và thông số endpoint](../computer-vision/annotation-tool/README.md)
+Trang **Nhận diện** gửi tệp đến `POST /api/cv/jobs` và theo dõi tiến độ qua `GET /api/cv/jobs/{job_id}`. `POST /api/cv/recognize` dùng cho công cụ cần chạy đồng bộ. Cấu hình `INKGRADE_CV_MANIFEST` và cài phụ thuộc từ `requirements-cv.txt` để bật OCR. [Khởi động CV và thông số endpoint](../computer-vision/annotation-tool/README.md)

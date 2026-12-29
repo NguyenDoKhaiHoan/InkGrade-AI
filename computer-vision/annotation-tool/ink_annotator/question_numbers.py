@@ -6,6 +6,7 @@ import cv2
 
 from .free_form import number_prefix_crop
 from .ocr_pipeline import timed
+from .recognition import TrOCR
 
 
 def exact_number(text):
@@ -93,7 +94,8 @@ def inspect_number_crops(image, lines, recognizer, paddle, latencies, warnings):
             continue
         with timed(latencies, f"question_number_{key}"):
             try:
-                results = engine.recognize_crops(images)
+                results = (engine.recognize_crops(images, max_new_tokens=12) if isinstance(engine, TrOCR)
+                           else engine.recognize_crops(images))
                 for row, result in zip(observations.values(), results, strict=True):
                     if key == "trocr":
                         row[key], row["trocr_token_score"] = result

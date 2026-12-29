@@ -2,7 +2,7 @@ import { expect, test } from "@playwright/test";
 
 for (const withOriginal of [false, true]) {
   test(`nhận diện bài làm ${withOriginal ? "có đề gốc" : "chỉ từ bài nộp"}`, async ({ page }) => {
-    await page.route("**/api/cv/recognize", async (route) => {
+    await page.route("**/api/cv/jobs", async (route) => {
       expect(route.request().method()).toBe("POST");
       const form = route.request().postData() ?? "";
       expect([...form.matchAll(/Content-Disposition: form-data; name="([^"]+)"/g)].map((match) => match[1]))
@@ -11,8 +11,22 @@ for (const withOriginal of [false, true]) {
       expect(form.indexOf("scan.png")).toBeLessThan(form.indexOf("scan-next.png"));
       expect(form).not.toContain("discard.png");
       expect(form.includes("exam.pdf")).toBe(withOriginal);
+      await route.fulfill({ status: 202, json: { job_id: "test-job" } });
+    });
+    let checks = 0;
+    await page.route("**/api/cv/jobs/test-job", async (route) => {
+      expect(route.request().method()).toBe("GET");
+      if (++checks === 1) {
+        await route.fulfill({ json: { status: "processing", processed_pages: 1, total_pages: 2 } });
+        return;
+      }
+      if (withOriginal && checks === 2) {
+        await route.abort();
+        return;
+      }
       await route.fulfill({
         json: {
+          status: "completed",
           result: {
             document_id: "test-document",
             status: "review_required",
@@ -63,6 +77,7 @@ for (const withOriginal of [false, true]) {
       await expect(page.getByText("exam.pdf", { exact: true })).toHaveCount(0);
     }
     await recognizeButton.click();
+    await expect(page.getByRole("status").getByText("Đã xử lý 1/2 trang.")).toBeVisible();
     await expect(page.getByRole("heading", { name: "Kết quả OCR cần kiểm tra" })).toBeVisible();
     await expect(page.getByRole("heading", { name: withOriginal ? "Câu 1" : "Câu 1 · cần đối chiếu", exact: true })).toBeVisible();
     await expect(page.getByText("The student answer", { exact: true })).toBeVisible();

@@ -17,6 +17,7 @@ from jsonschema import Draft202012Validator
 from .answer_state_resolver_v2 import ResolverPolicy
 from .demo_workflow import MAX_DOCUMENT_PAGES, MAX_INPUT_BYTES, PageLimitExceeded, stage_document
 from .exam_service import ExamService, PageInput
+from .imaging import orient, write_image
 from .layout_inference_v2 import classify_layout, layout_from_images, torch_classifier, verified_template
 from .layout_parser_v2 import LayoutConfig, line_record
 from .mcq_focused_ocr import retry_missing_labels
@@ -256,7 +257,7 @@ class ReleaseService:
         with self.exam.inference_lock:
             return self.exam.pipeline.paddle_recognizer.recognize_crops(crops)
 
-    def run(self, request, *, diagnostics=False):
+    def run(self, request, *, diagnostics=False, on_progress=None):
         if (request.document_type not in (*MODES, AUTO) or not isinstance(request.exam_id, str) or
                 not request.exam_id.strip() or len(request.exam_id) > 120):
             raise ValueError("Cần mã đề hợp lệ và dạng tài liệu đã hỗ trợ.")
@@ -267,46 +268,65 @@ class ReleaseService:
             if doc is not None and (not doc.data or len(doc.data) > MAX_INPUT_BYTES):
                 raise ValueError("Tệp phải có nội dung và tối đa 24 MiB.")
         with self._lock, TemporaryDirectory(dir=self.work_root, prefix="cv-release-") as stage:
-            return self._run(request, Path(stage), diagnostics=diagnostics)
+            return self._run(request, Path(stage), diagnostics=diagnostics, on_progress=on_progress)
 
-    def _run(self, req, stage, *, diagnostics=False):
+    def _run(self, req, stage, *, diagnostics=False, on_progress=None):
         started = perf_counter()
         envelope = release_envelope(req, self.manifest)
         doc_id = envelope["document_id"]
+        automatic = req.document_type == AUTO
+        if automatic:
+            envelope["document_type"] = FREE_FORM
         originals, ref_previews, submissions = [], {}, []
-        try:
-            for index, doc in enumerate(req.submission_documents, 1):
+        for index, doc in enumerate(req.submission_documents, 1):
+            try:
                 available = MAX_DOCUMENT_PAGES-len(submissions)
                 if not available:
                     raise PageLimitExceeded()
                 file_pages = stage_document(doc.data, doc.name, stage/"submission"/str(index), max_pages=available)
+                if automatic:
+                    file_pages = [self._orient_page(page) for page in file_pages]
                 submissions.extend((index, doc, page) for page in file_pages)
-        except PageLimitExceeded:
-            submissions.clear()
-            envelope["processing_errors"].append(error("input", "submission_page_limit_exceeded"))
-        except FAILURES:
-            submissions.clear()
-            envelope["processing_errors"].append(error("input", "invalid_submission_document"))
+            except PageLimitExceeded:
+                submissions.clear()
+                envelope["processing_errors"].append(error("input", "submission_page_limit_exceeded"))
+                break
+            except FAILURES:
+                if not automatic:
+                    submissions.clear()
+                    envelope["processing_errors"].append(error("input", "invalid_submission_document"))
+                    break
+                envelope.setdefault("rejected_uploads", []).append({
+                    "file_index": index, "filename": Path(doc.name).name, "code": "invalid_submission_document",
+                })
+        if on_progress:
+            on_progress(0, len(submissions))
         with_original = req.document_type in {WRITTEN, MCQ}
         if with_original and req.original is None:
             envelope["processing_errors"].append(error("input", "original_required"))
-        if submissions and req.original and (with_original or req.document_type == AUTO):
+        warnings = []
+        if submissions and req.original and (with_original or automatic):
             try:
                 originals = stage_document(req.original.data, req.original.name, stage/"original")
+                if automatic:
+                    originals = [self._orient_page(page) for page in originals]
                 ref_previews = {page.number: page.path.read_bytes() for page in originals}
             except FAILURES:
-                envelope["processing_errors"].append(error("input", "invalid_original_document"))
+                originals = []
+                if automatic:
+                    warnings.append("auto_invalid_original_document")
+                else:
+                    envelope["processing_errors"].append(error("input", "invalid_original_document"))
         metadata, catalog = {}, None
-        observed_layouts = {}
-        if req.document_type == AUTO:
-            mode = FREE_FORM
-            if not envelope["processing_errors"]:
-                mode, catalog, observed_layouts, warnings = self._detect_mode(req.original, originals, submissions)
-                if warnings:
-                    envelope["warnings"] = warnings
-            req = replace(req, document_type=mode)
-            envelope.update(document_type=mode, experimental=mode == FREE_MCQ)
-            with_original = mode == MCQ
+        original_layouts = {}
+        if automatic and originals:
+            original_layouts, catalog = self._original_layouts(req.original, originals)
+            if not catalog:
+                warnings.append("auto_original_questions_unavailable")
+            if len(originals) != len(submissions) or envelope.get("rejected_uploads"):
+                warnings.append("auto_original_page_count_mismatch")
+        if warnings:
+            envelope["warnings"] = warnings
         if with_original and not envelope["processing_errors"] and len(originals) != len(submissions):
             envelope["processing_errors"].append(error("alignment", "page_count_mismatch"))
         if req.document_type == FREE_FORM and req.template_metadata is not None:
@@ -356,14 +376,19 @@ class ReleaseService:
                                            "page_number": staged.number}
             if not envelope["processing_errors"]:
                 try:
-                    if req.document_type in {MCQ, FREE_MCQ}:
+                    if automatic:
+                        paired = len(originals) == len(submissions) and not envelope.get("rejected_uploads")
+                        reference = originals[i].path if paired else None
+                        self._automatic_page(req, page, image, staged, source_doc, doc_id, reference,
+                                             original_layouts.get(number) if paired else None, catalog,
+                                             trace_root=stage/"diagnostics" if diagnostics else None, traces=traces)
+                    elif req.document_type in {MCQ, FREE_MCQ}:
                         if orientation != 1:
                             page["processing_errors"].append(error("input", "exif_rotation_requires_normalized_upload"))
                         else:
                             reference = originals[i].path if len(originals) > i else None
                             self._choice(req, page, image, reference, metadata.get(number),
-                                         submission_doc=source_doc, submission_page=staged.number,
-                                         observed=observed_layouts.get(number))
+                                         submission_doc=source_doc, submission_page=staged.number)
                     else:
                         if req.document_type == WRITTEN:
                             definition = metadata.get(number)
@@ -390,45 +415,101 @@ class ReleaseService:
             page["review_reasons"] = list(dict.fromkeys(page["review_reasons"]))
             envelope["pages"].append(page)
             previews[number] = {"submission": staged.path.read_bytes(), "original": ref_previews.get(number)}
+            if on_progress:
+                on_progress(number, len(submissions))
+        if automatic:
+            modes = Counter(p["document_type"] for p in envelope["pages"] if p.get("document_type") and
+                            (p["questions"] or any(line.get("text") for line in p["ocr_lines"])))
+            if modes:
+                envelope["document_type"] = modes.most_common(1)[0][0]
+            envelope["experimental"] = any(p.get("document_type") == FREE_MCQ for p in envelope["pages"])
         envelope["processing_time_ms"] = (perf_counter()-started)*1000
         envelope["status"] = "review_required" if not envelope["processing_errors"] and any(
-            p["questions"] for p in envelope["pages"]) else "blocked"
+            p["questions"] or automatic and any(line.get("text") for line in p["ocr_lines"])
+            for p in envelope["pages"]) else "blocked"
         return {"result": verify_result(envelope), "previews": previews, "traces": traces}
 
-    def _detect_mode(self, original, originals, submissions):
-        pages = [(original, page) for page in originals] if original else [(doc, page) for _, doc, page in submissions]
-        layouts, warnings = {}, []
-        for number, (doc, staged) in enumerate(pages, 1):
+    @staticmethod
+    def _orient_page(page):
+        if page.path.suffix.lower() not in {".jpg", ".jpeg"}:
+            return page
+        image, orientation = load_image(page.path)
+        if orientation == 1:
+            return page
+        normalized, _ = orient(image, orientation)
+        path = page.path.with_suffix(".png")
+        write_image(path, normalized)
+        return replace(page, path=path)
+
+    def _observe_layout(self, doc, number, image, *, unpaired):
+        lines, source = self.ocr(doc, number, image)
+        layout = layout_from_images(image, lines, config=self.config, unpaired_review=unpaired)
+        return lines, source, layout
+
+    def _original_layouts(self, original, originals):
+        layouts = {}
+        for staged in originals:
             try:
-                image, orientation = load_image(staged.path)
-                if orientation != 1:
-                    continue
-                lines, source = self.ocr(doc, staged.number, image)
-                layout = layout_from_images(image, lines, config=self.config, unpaired_review=original is None)
-                layouts[number] = (lines, source, layout)
+                image, _ = load_image(staged.path)
+                layouts[staged.number] = self._observe_layout(original, staged.number, image, unpaired=False)
             except FAILURES:
-                logger.exception("Automatic layout detection failed on page %s", number)
-                warnings.append("auto_layout_detection_failed")
+                logger.exception("Original layout detection failed on page %s", staged.number)
+        questions = [q for _, _, layout in layouts.values() for q in layout["questions"]
+                     if q.get("question_id") not in (None, "0") and q.get("number_source") == "printed_number"]
+        counts = Counter(q["question_id"] for q in questions)
+        catalog = {q["question_id"]: {"question_id": q["question_id"], "question_text": q["text"] or None}
+                   for q in questions if counts[q["question_id"]] == 1}
+        return layouts, catalog or None
 
-        def has_choice_layout(layout):
-            numbered = [q for q in layout["questions"] if q.get("question_id") is not None]
-            complete = sum(q.get("complete") is True for q in numbered)
-            return complete > 0 and complete * 2 >= len(numbered)
+    @staticmethod
+    def _is_choice_layout(observed):
+        if observed is None:
+            return False
+        numbered = [q for q in observed[2]["questions"] if q.get("question_id") is not None]
+        if any(q.get("complete") for q in numbered):
+            return True
+        return sum(len({option["label"] for option in q["options"]}) >= 3 for q in numbered) >= 2
 
-        if layouts and len(layouts) == len(submissions) == len(pages) and all(
-                has_choice_layout(layout) for _, _, layout in layouts.values()):
-            return (MCQ if original else FREE_MCQ), None, layouts, []
+    def _automatic_page(self, req, page, image, staged, doc, doc_id, reference, original_layout, catalog, *, trace_root, traces):
+        def choice(mode, observed, path=None):
+            try:
+                self._choice(replace(req, document_type=mode), page, image, path, None,
+                             submission_doc=doc, submission_page=staged.number, observed=observed,
+                             retry_alignment=mode == MCQ)
+            except FAILURES:
+                logger.exception("Choice inference failed on page %s", page["page_number"])
+                page["processing_errors"].append(error("inference", "pipeline_failed"))
+            if page["questions"]:
+                page["document_type"] = mode
+                return True
+            page["review_reasons"].extend(item["code"] for item in page["processing_errors"])
+            page["processing_errors"].clear()
+            page["review_reasons"].append("auto_reference_fallback" if path else "auto_written_fallback")
+            return False
 
-        catalog = None
-        if original:
-            questions = [q for _, _, layout in layouts.values() for q in layout["questions"]
-                         if q.get("question_id") is not None and q.get("number_source") == "printed_number"]
-            counts = Counter(q["question_id"] for q in questions)
-            catalog = {q["question_id"]: {"question_id": q["question_id"], "question_text": q["text"] or None}
-                       for q in questions if counts[q["question_id"]] == 1}
-            if not catalog:
-                warnings.append("auto_original_questions_unavailable")
-        return FREE_FORM, catalog or None, {}, list(dict.fromkeys(warnings))
+        if reference and self._is_choice_layout(original_layout) and choice(MCQ, original_layout, reference):
+            return
+        observed = None
+        try:
+            observed = self._observe_layout(doc, staged.number, image, unpaired=True)
+        except FAILURES:
+            logger.exception("Submission layout detection failed on page %s", page["page_number"])
+            page["review_reasons"].append("auto_layout_detection_failed")
+        if self._is_choice_layout(observed) and choice(FREE_MCQ, observed):
+            return
+
+        page["document_type"] = FREE_FORM
+        item = PageInput(staged.path, page["page_number"], question_catalog=catalog)
+        try:
+            self._written(page, item, doc_id, "free_form_handwritten_answer_sheet",
+                          trace_root=trace_root, traces=traces)
+        except FAILURES:
+            logger.exception("Written inference failed on page %s", page["page_number"])
+            page["processing_errors"].append(error("inference", "pipeline_failed"))
+        if observed and not any(line.get("text") for line in page["ocr_lines"]):
+            lines, source, _ = observed
+            page["ocr_lines"] = [region("printed_candidate", list(line.box), text=line.text, engine=source,
+                                        confidence=None) for line in lines]
 
     def _written(self, page, item, doc_id, mode, *, trace_root, traces):
         options, trace = {}, {}
@@ -439,7 +520,8 @@ class ReleaseService:
         if item.page_number in trace:
             traces[item.page_number] = diagnostic_bundle(trace[item.page_number], trace_root, item.page_number)
 
-    def _choice(self, req, page, image, original_path, template, *, submission_doc, submission_page, observed=None):
+    def _choice(self, req, page, image, original_path, template, *, submission_doc, submission_page, observed=None,
+                retry_alignment=False):
         number = page["page_number"]
         if req.document_type == MCQ:
             reference, orientation = load_image(original_path)
@@ -467,7 +549,8 @@ class ReleaseService:
                 page["original_ocr_lines"] = [{"text": line.text, "bbox_xyxy": list(line.box)} for line in lines]
                 page["layout_source"] = source
             layout = layout_from_images(image, (), template=(reference, base),
-                                        support_floor=self.manifest["mcq"]["registration_support_floor"])
+                                        support_floor=self.manifest["mcq"]["registration_support_floor"],
+                                        retry_alignment=retry_alignment)
             page["registration"] = layout["registration"]
             if not layout["registration"]["success"]:
                 page["processing_errors"].append(error("registration", "registration_failed"))

@@ -40,11 +40,12 @@ def verified_template(payload, *, source_sha256, page, width, height):
 
 
 def layout_from_images(submission, lines, *, config=LayoutConfig(), template=None, support_floor=.65,
-                       unpaired_review=False):
+                       unpaired_review=False, retry_alignment=False):
     """For L2/L3, pass the original image and the independently obtained original layout."""
     if template is not None:
         image, original_layout = template
-        return project_layout(image, submission, original_layout, support_floor=support_floor)
+        return project_layout(image, submission, original_layout, support_floor=support_floor,
+                              retry_alignment=retry_alignment)
     height, width = submission.shape[:2]
     return parse_layout(lines, width, height, gray=cv2.cvtColor(submission, cv2.COLOR_BGR2GRAY), config=config,
                         unpaired_review=unpaired_review)

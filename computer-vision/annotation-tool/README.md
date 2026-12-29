@@ -21,9 +21,9 @@ API này phục vụ kiểm tra cục bộ. Tài khoản thử trên React chạ
 
 ## Hợp đồng HTTP
 
-`POST /api/cv/recognize` nhận `multipart/form-data`.
+Giao diện gửi `multipart/form-data` tới `POST /api/cv/jobs`. Backend trả HTTP 202 cùng `job_id` ngay sau khi tiếp nhận tệp. Gọi `GET /api/cv/jobs/{job_id}` để xem trạng thái `queued`, `processing`, `completed` hoặc `failed`, cùng `processed_pages` và `total_pages`. Trạng thái `completed` có `result` và `previews`. Lượt xử lý và kết quả được giữ tạm trong tiến trình Backend cục bộ. Endpoint `POST /api/cv/recognize` phục vụ các công cụ gọi đồng bộ với cùng định dạng tệp.
 
-Luồng giáo viên gửi một hoặc nhiều trường `submission` theo thứ tự trang và tối đa một tệp `original` tùy chọn. Cả hai ô chấp nhận PDF, PNG và JPEG. Backend tạo mã lượt nhận diện và kiểm tra bố cục trang. Bố cục trắc nghiệm có các nhóm A–D đủ rõ sẽ đi qua nhánh trắc nghiệm. Với bài viết tay, Backend đối chiếu các số câu đọc được với số câu duy nhất trích từ đề gốc. Khi thiếu thông tin để đối chiếu, giao diện hiển thị số câu OCR quan sát được và dấu hiệu cần kiểm tra.
+Luồng giáo viên gửi một hoặc nhiều trường `submission` theo thứ tự trang và tối đa một tệp `original` tùy chọn. Cả hai ô chấp nhận PDF, PNG và JPEG. Backend chọn cách nhận diện trên từng trang và thử hai phương pháp căn chỉnh trước khi chuyển sang đọc trực tiếp từ bài làm. Tọa độ từ đề gốc được sử dụng sau khi phép căn chỉnh vượt qua kiểm tra hình học và độ khớp nét in. Với bài viết tay, Backend đối chiếu số câu đọc được với số câu duy nhất trích từ đề gốc. Kết quả vẫn hiển thị chữ đọc được khi chưa khớp số câu. Tệp hỏng được đánh dấu riêng để người dùng xem các trang còn lại.
 
 API cũng tiếp nhận dữ liệu bộ đề có cấu trúc qua trường văn bản `exam` (JSON, tối đa 1 MiB) gửi kèm `submission`. Trường `exam` chứa `id`, `title` và `questions`. Mỗi câu có `id`, `number` và `text`, trong đó `number` là số nguyên từ 1 đến 999. Mã câu và số thứ tự phải duy nhất trong bộ đề.
 

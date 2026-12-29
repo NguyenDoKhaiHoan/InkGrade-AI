@@ -39,10 +39,13 @@ def quality_warnings(image):
     return warnings
 
 
-def register(template, submission):
+def register(template, submission, *, method="orb"):
     """Return template->submission homography and review diagnostics, or None."""
     points, descriptors, scales = [], [], []
-    detector = cv2.ORB_create(nfeatures=4000)
+    if method == "sift":
+        detector, norm, ratio = cv2.SIFT_create(nfeatures=3200), cv2.NORM_L2, .74
+    else:
+        detector, norm, ratio = cv2.ORB_create(nfeatures=4000), cv2.NORM_HAMMING, .72
     for image in (template, submission):
         gray = gray_image(image)
         scale = min(1., 1600 / max(gray.shape))
@@ -53,8 +56,8 @@ def register(template, submission):
         scales.append(scale)
     if any(desc is None for desc in descriptors):
         return None, ["insufficient_features"]
-    pairs = cv2.BFMatcher(cv2.NORM_HAMMING).knnMatch(descriptors[0], descriptors[1], k=2)
-    good = [pair[0] for pair in pairs if len(pair) == 2 and pair[0].distance < .72 * pair[1].distance]
+    pairs = cv2.BFMatcher(norm).knnMatch(descriptors[0], descriptors[1], k=2)
+    good = [pair[0] for pair in pairs if len(pair) == 2 and pair[0].distance < ratio * pair[1].distance]
     # Repeated question text must not give several template points the same destination.
     unique = {}
     for match in sorted(good, key=lambda item: item.distance):

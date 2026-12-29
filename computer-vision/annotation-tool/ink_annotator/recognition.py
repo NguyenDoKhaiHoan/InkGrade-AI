@@ -40,7 +40,7 @@ class TrOCR:
                                                           dtype=dtype).to(device).eval()
         return processor, model, dtype
 
-    def _predict(self, bundle, device, images):
+    def _predict(self, bundle, device, images, max_new_tokens):
         processor, model, dtype = bundle
         output = []
         default_size = 2
@@ -51,7 +51,7 @@ class TrOCR:
         for start in range(0, len(images), batch_size):
             pixels = processor(images=images[start:start+batch_size], return_tensors="pt").pixel_values
             with self.torch.inference_mode():
-                generated = model.generate(pixels.to(device=device, dtype=dtype), max_new_tokens=self.max_new_tokens,
+                generated = model.generate(pixels.to(device=device, dtype=dtype), max_new_tokens=max_new_tokens,
                                            num_beams=1, return_dict_in_generate=True, output_scores=True)
                 log_probs = model.compute_transition_scores(generated.sequences, generated.scores, normalize_logits=True)
             texts = processor.batch_decode(generated.sequences, skip_special_tokens=True, clean_up_tokenization_spaces=False)
@@ -62,9 +62,10 @@ class TrOCR:
                 output.append((text, float(self.torch.tensor(scores).mean().exp()) if scores else None))
         return output
 
-    def recognize_crops(self, images):
+    def recognize_crops(self, images, *, max_new_tokens=None):
         pil_images = [Image.fromarray(cv2.cvtColor(image, cv2.COLOR_BGR2RGB)) for image in images]
-        return self.engine.run(lambda model, on: self._predict(model, on, pil_images)) if pil_images else []
+        limit = self.max_new_tokens if max_new_tokens is None else min(self.max_new_tokens, max_new_tokens)
+        return self.engine.run(lambda model, on: self._predict(model, on, pil_images, limit)) if pil_images else []
 
     def __call__(self, image, boxes):
         for box, (text, score) in zip(boxes, self.recognize_crops([crop(image, box.xyxy) for box in boxes])):

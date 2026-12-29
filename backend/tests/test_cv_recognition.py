@@ -1,4 +1,6 @@
 import json
+from threading import Event
+from time import monotonic, sleep
 
 import pytest
 from fastapi.testclient import TestClient
@@ -148,3 +150,92 @@ def test_teacher_upload_generates_reference_from_saved_exam(monkeypatch):
         exam["questions"][1]["number"] = 4
         response = client.post("/api/cv/recognize", data={"exam": json.dumps(exam)}, files=files)
         assert response.status_code == 422
+
+
+def test_ocr_job_upload_returns_before_processing_and_can_be_polled(monkeypatch):
+    pytest.importorskip("ink_annotator.cv_release")
+    monkeypatch.setenv("INKGRADE_CV_MANIFEST", "test.json")
+    monkeypatch.setattr(routes, "load_service", lambda _: object())
+    release, started = Event(), Event()
+
+    def recognize(_, request, *, progress):
+        progress(1, 2)
+        started.set()
+        assert release.wait(5)
+        progress(2, 2)
+        return {"result": {"status": "review_required"}, "previews": []}
+
+    monkeypatch.setattr(routes, "recognize", recognize)
+    with TestClient(app) as client:
+        try:
+            upload = client.post("/api/cv/jobs", files={"submission": ("scan.png", b"test")})
+            assert upload.status_code == 202
+            assert started.wait(2)
+            url = f"/api/cv/jobs/{upload.json()['job_id']}"
+            progress = client.get(url).json()
+            assert (progress["status"], progress["processed_pages"], progress["total_pages"]) == ("processing", 1, 2)
+        finally:
+            release.set()
+        deadline = monotonic() + 3
+        while (result := client.get(url).json())["status"] == "processing" and monotonic() < deadline:
+            sleep(.02)
+        assert result["status"] == "completed"
+        assert result["processed_pages"] == 2
+        assert result["result"]["status"] == "review_required"
+
+
+def test_automatic_registration_failure_recognizes_the_submission_directly(tmp_path, monkeypatch):
+    cv = pytest.importorskip("ink_annotator.cv_release")
+    import pymupdf
+
+    with pymupdf.open() as pdf:
+        page = pdf.new_page(width=220, height=170)
+        page.insert_text((20, 26), "Question 9. What is your answer?")
+        for index, label in enumerate("ABCD", 1):
+            page.insert_text((24, 26 + index * 20), f"{label}. Option {index}")
+        data = pdf.tobytes()
+
+    manifest = {"release_id": "test-rc", "models": {}, "mcq": {"layout": {}, "resolver": {}}}
+    service = cv.ReleaseService(manifest, tmp_path)
+    modes = []
+
+    def choice(req, page, *_, retry_alignment, **kwargs):
+        modes.append(req.document_type)
+        if req.document_type == cv.MCQ:
+            assert retry_alignment
+            page["registration"] = {"success": False}
+            page["processing_errors"].append(cv.error("registration", "registration_failed"))
+        else:
+            page["questions"].append(cv.question(page["page_id"], 1, key="9", text="What is your answer?", raw=[]))
+
+    monkeypatch.setattr(service, "_choice", choice)
+    original = cv.InputDocument("original.pdf", data)
+    submission = cv.InputDocument("student.pdf", data)
+    run = service.run(cv.ReleaseRequest("upload", cv.AUTO, submission, original))["result"]
+    assert modes == [cv.MCQ, cv.FREE_MCQ]
+    assert run["status"] == "review_required"
+    assert run["pages"][0]["document_type"] == cv.FREE_MCQ
+    assert run["pages"][0]["registration"]["success"] is False
+    assert "auto_reference_fallback" in run["pages"][0]["review_reasons"]
+    assert run["pages"][0]["processing_errors"] == []
+
+
+def test_automatic_batch_keeps_a_readable_page_after_rejecting_a_bad_file(tmp_path, monkeypatch):
+    cv = pytest.importorskip("ink_annotator.cv_release")
+    import pymupdf
+
+    with pymupdf.open() as pdf:
+        pdf.new_page(width=220, height=170).insert_text((20, 26), "Question 1. Write an English sentence.")
+        readable = cv.InputDocument("readable.pdf", pdf.tobytes())
+    unreadable = cv.InputDocument("damaged.png", b"unreadable")
+    manifest = {"release_id": "test-rc", "models": {}, "mcq": {"layout": {}, "resolver": {}}}
+    service = cv.ReleaseService(manifest, tmp_path)
+    monkeypatch.setattr(service, "_written", lambda *args, **kwargs: None)
+    progress = []
+    run = service.run(cv.ReleaseRequest("upload", cv.AUTO, (unreadable, readable)),
+                      on_progress=lambda *arguments: progress.append(arguments))["result"]
+    assert run["status"] == "review_required"
+    assert run["pages"][0]["source_document"]["file_index"] == 2
+    assert run["pages"][0]["ocr_lines"][0]["text"] == "Question 1. Write an English sentence."
+    assert run["rejected_uploads"][0]["filename"] == "damaged.png"
+    assert progress == [(0, 1), (1, 1)]

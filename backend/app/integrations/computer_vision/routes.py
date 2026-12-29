@@ -15,9 +15,12 @@ from starlette.concurrency import run_in_threadpool
 from starlette.datastructures import UploadFile
 from starlette.formparsers import MultiPartException, MultiPartParser
 
+from .jobs import RecognitionJobs
+
 router = APIRouter(prefix="/api/cv", tags=["computer vision"])
 logger = logging.getLogger(__name__)
 worker = Lock()
+jobs = RecognitionJobs()
 MAX_FILE_BYTES = 24 * 1024**2
 MAX_BODY_BYTES = 96 * 1024**2
 MAX_METADATA_BYTES = 1024**2
@@ -169,11 +172,11 @@ async def release_request_with_template(form, files):
     return ReleaseRequest(exam_id.strip(), mode, documents, original, metadata, reference)
 
 
-def recognize(service, request):
+def recognize(service, request, *, progress=None):
     import cv2
     from ink_annotator.release_demo_support import overlay
 
-    run = service.run(request)
+    run = service.run(request, on_progress=progress) if progress is not None else service.run(request)
     result = run["result"]
     previews = []
     for page in result["pages"]:
@@ -190,36 +193,69 @@ def recognize(service, request):
     return {"result": result, "previews": previews}
 
 
-@router.post("/recognize")
-async def recognize_submission(request: Request, response: Response):
+def recognition_manifest(request):
     manifest = os.environ.get("INKGRADE_CV_MANIFEST")
     if not manifest:
         raise HTTPException(503, "Backend chưa cấu hình INKGRADE_CV_MANIFEST để chạy OCR.")
     if request.headers.get("content-type", "").split(";", 1)[0].strip().lower() != "multipart/form-data":
         raise HTTPException(415, "Cần gửi biểu mẫu multipart có tệp bài làm.")
+    return manifest
+
+
+def configured_service(manifest):
+    try:
+        return load_service(manifest)
+    except (ImportError, KeyError, TypeError, ValueError, OSError):
+        logger.exception("Could not configure the CV worker")
+        raise HTTPException(503, "Không khởi tạo được OCR. Kiểm tra manifest và phụ thuộc của CV.") from None
+
+
+async def read_request(request):
+    parser = MultiPartParser(request.headers, bounded_upload(request), max_files=MAX_SUBMISSION_FILES + 3,
+                             max_fields=2, max_part_size=MAX_METADATA_BYTES)
+    try:
+        form = await parser.parse()
+    except UploadTooLarge as error:
+        raise HTTPException(413, str(error)) from error
+    except (MultiPartException, MultipartParseError) as error:
+        raise HTTPException(400, "Biểu mẫu tải lên không hợp lệ.") from error
+    try:
+        return await release_request(form)
+    except ImportError as error:
+        raise HTTPException(503, "Backend thiếu phụ thuộc để đọc tài liệu OCR.") from error
+    finally:
+        await form.close()
+
+
+@router.post("/recognize")
+async def recognize_submission(request: Request, response: Response):
+    manifest = recognition_manifest(request)
+    job = await read_request(request)
     if not worker.acquire(blocking=False):
         raise HTTPException(429, "Bộ nhận diện đang xử lý bài khác. Vui lòng thử lại sau.")
     try:
-        try:
-            service = await run_in_threadpool(load_service, manifest)
-        except (ImportError, KeyError, TypeError, ValueError, OSError):
-            logger.exception("Could not configure the CV worker")
-            raise HTTPException(503, "Không khởi tạo được OCR. Kiểm tra manifest và phụ thuộc của CV.") from None
-
-        parser = MultiPartParser(request.headers, bounded_upload(request), max_files=MAX_SUBMISSION_FILES + 3,
-                                 max_fields=2, max_part_size=MAX_METADATA_BYTES)
-        try:
-            form = await parser.parse()
-        except UploadTooLarge as error:
-            raise HTTPException(413, str(error)) from error
-        except (MultiPartException, MultipartParseError) as error:
-            raise HTTPException(400, "Biểu mẫu tải lên không hợp lệ.") from error
-        try:
-            job = await release_request(form)
-        finally:
-            await form.close()
-
+        service = await run_in_threadpool(configured_service, manifest)
         response.headers["Cache-Control"] = "no-store"
         return await run_in_threadpool(recognize, service, job)
     finally:
         worker.release()
+
+
+@router.post("/jobs", status_code=202)
+async def start_recognition_job(request: Request, response: Response):
+    manifest = recognition_manifest(request)
+    job = await read_request(request)
+
+    def process(progress):
+        with worker:
+            progress()
+            return recognize(configured_service(manifest), job, progress=progress)
+
+    response.headers["Cache-Control"] = "no-store"
+    return {"job_id": jobs.add(process)}
+
+
+@router.get("/jobs/{job_id}")
+def recognition_job(job_id: str, response: Response):
+    response.headers["Cache-Control"] = "no-store"
+    return jobs.get(job_id)

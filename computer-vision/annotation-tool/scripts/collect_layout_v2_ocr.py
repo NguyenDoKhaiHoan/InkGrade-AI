@@ -19,11 +19,14 @@ def printed_view(image):
     gray = cv2.cvtColor(image, cv2.COLOR_BGR2GRAY)
     strength = image.max(axis=2).astype(np.int16)-image.min(axis=2)
     cleaned = np.where(strength >= 28, np.maximum(gray, image.max(axis=2)), gray).astype(np.uint8)
-    size = max(7, int(round(max(gray.shape)/65)) | 1)
+    scale = min(2.5, 1400/max(gray.shape))
+    dimensions = (max(1, round(gray.shape[1]*scale)), max(1, round(gray.shape[0]*scale)))
+    if scale < 1:
+        cleaned = cv2.resize(cleaned, dimensions, interpolation=cv2.INTER_AREA)
+    size = max(7, int(round(max(cleaned.shape)/65)) | 1)
     background = cv2.morphologyEx(cleaned, cv2.MORPH_CLOSE, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (size, size)))
     flat = cv2.divide(cleaned, np.maximum(background, 1), scale=255)
-    scale = min(2.5, 1400/max(flat.shape))
-    resized = cv2.resize(flat, (round(flat.shape[1]*scale), round(flat.shape[0]*scale)), interpolation=cv2.INTER_CUBIC)
+    resized = cv2.resize(flat, dimensions, interpolation=cv2.INTER_CUBIC) if scale > 1 else flat
     return cv2.cvtColor(resized, cv2.COLOR_GRAY2BGR), (resized.shape[1]/gray.shape[1], resized.shape[0]/gray.shape[0])
 
 
