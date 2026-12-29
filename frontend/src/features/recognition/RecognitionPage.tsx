@@ -1,18 +1,14 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
+import { Link } from "react-router";
 import { Button } from "../../components/Button";
 import { BannerSheet, PageBanner } from "../../components/PageBanner";
 import { Spinner } from "../../components/StatusViews";
 import { API_BASE_URL } from "../../config";
 import { PAGE_CONTAINER } from "../../layouts/pageTheme";
+import { useCatalog } from "../../stores/catalog";
+import { useSession } from "../../stores/session";
+import type { Question } from "../../types";
 
-const DOCUMENT_TYPES = {
-  free_form_handwritten_answers: "Bài viết tay tự do",
-  template_based_written_answers: "Bài viết theo mẫu",
-  template_based_multiple_choice: "Trắc nghiệm có đề gốc",
-  template_free_multiple_choice: "Trắc nghiệm thiếu đề gốc (thử nghiệm)",
-} as const;
-
-type DocumentType = keyof typeof DOCUMENT_TYPES;
 type ProcessingError = { stage: string; code: string };
 type Candidate = {
   candidate_id: string;
@@ -69,7 +65,8 @@ function ProcessingErrors({ errors }: { errors: ProcessingError[] }) {
   );
 }
 
-function Results({ result, previews }: RecognitionResponse) {
+function Results({ result, previews, questions }: RecognitionResponse & { questions: Question[] }) {
+  const numbers = new Map(questions.map((question) => [question.id, question.number]));
   return (
     <section aria-label="Kết quả nhận diện" className="flex min-w-0 flex-col gap-4" aria-live="polite">
       <h2 className="text-2xl font-extrabold">
@@ -90,9 +87,10 @@ function Results({ result, previews }: RecognitionResponse) {
                 {page.questions.map((question) => {
                   const { answer_state, selected_options, canceled_options, ambiguous_options } = question.resolved_prediction;
                   const answer = question.raw_recognized_answer || selected_options.join(", ");
+                  const number = question.question_id === null ? undefined : numbers.get(question.question_id);
                   return (
                     <article key={question.candidate_id} className="rounded-xl border border-line p-3 [overflow-wrap:anywhere]">
-                      <h3 className="font-extrabold">{question.question_id ? `Câu ${question.question_id}` : "Chưa khớp số câu"}</h3>
+                      <h3 className="font-extrabold">{number === undefined ? "Chưa khớp số câu" : `Câu ${number}`}</h3>
                       {question.question_text && <p>{question.question_text}</p>}
                       <p className="text-sm font-bold text-pen-deep">{STATES[answer_state] ?? answer_state}</p>
                       {answer && <p className="whitespace-pre-wrap">{answer}</p>}
@@ -118,20 +116,18 @@ function Results({ result, previews }: RecognitionResponse) {
 }
 
 export function RecognitionPage() {
-  const [mode, setMode] = useState<DocumentType>("free_form_handwritten_answers");
+  const { exams, classrooms } = useCatalog();
+  const { examId, selectExam } = useSession();
+  const exam = exams.find((item) => item.id === examId);
   const [pending, setPending] = useState(false);
   const [error, setError] = useState("");
   const [data, setData] = useState<RecognitionResponse | null>(null);
   const activeRequest = useRef<AbortController | null>(null);
   useEffect(() => () => activeRequest.current?.abort(), []);
 
-  const freeForm = mode === "free_form_handwritten_answers";
-  const written = mode === "template_based_written_answers";
-  const originalRequired = written || mode === "template_based_multiple_choice";
-
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (activeRequest.current) return;
+    if (activeRequest.current || !exam?.questions.length) return;
     const form = new FormData(event.currentTarget);
     const files = form.getAll("submission");
     if (files.length > 8) {
@@ -139,9 +135,13 @@ export function RecognitionPage() {
       setData(null);
       return;
     }
-    for (const [name, entry] of Array.from(form)) {
-      if (entry instanceof File && entry.size === 0 && !entry.name) form.delete(name);
-    }
+    form.set("exam", JSON.stringify({
+      id: exam.id,
+      title: exam.title,
+      questions: exam.questions.map(({ id, number, prompt, hint }) => ({
+        id, number, text: hint ? `${prompt}\n${hint}` : prompt,
+      })),
+    }));
     const controller = new AbortController();
     activeRequest.current = controller;
     setError("");
@@ -167,47 +167,33 @@ export function RecognitionPage() {
 
   return (
     <main id="noi-dung" className={PAGE_CONTAINER}>
-      <PageBanner theme="exams" title="Nhận diện bài làm" description="Tải bài làm lên để đối chiếu chữ viết và đáp án trên từng trang." />
+      <PageBanner theme="exams" title="Nhận diện bài làm" description="Chọn bộ đề đã lưu và tải bài làm của một học viên." />
       <BannerSheet>
         <form onSubmit={submit} aria-busy={pending} className="rounded-3xl border border-line bg-white p-5 sm:p-7">
-          <fieldset disabled={pending} className="grid min-w-0 gap-4 sm:grid-cols-2">
-            <label className="grid gap-1 font-bold">
-              Mã đề
-              <input name="exam_id" required maxLength={120} className={FIELD} />
-            </label>
+          <fieldset disabled={pending} className="grid min-w-0 gap-4">
             <div className="grid gap-1 font-bold">
-              <label htmlFor="cv-document-type">Dạng bài làm</label>
-              <select id="cv-document-type" name="document_type" value={mode} onChange={(event) => setMode(event.target.value as DocumentType)} className={FIELD}>
-                {Object.entries(DOCUMENT_TYPES).map(([key, label]) => <option key={key} value={key}>{label}</option>)}
+              <label htmlFor="cv-exam">Bộ đề</label>
+              <select id="cv-exam" value={exam?.id ?? ""} required className={FIELD} onChange={(event) => {
+                selectExam(event.target.value || null);
+                setData(null);
+                setError("");
+              }}>
+                <option value="">Chọn bộ đề</option>
+                {exams.map((item) => {
+                  const classroom = classrooms.find((entry) => entry.id === item.classroomId);
+                  return <option key={item.id} value={item.id}>{item.title}{classroom ? ` · ${classroom.code}` : ""}</option>;
+                })}
               </select>
             </div>
-            <label className="grid gap-1 font-bold sm:col-span-2">
+            {exams.length === 0 && <Link to="/exams/new" className="font-bold underline">Tạo bộ đề</Link>}
+            {exam && !exam.questions.length && <Link to={`/exams/${encodeURIComponent(exam.id)}/edit`} className="font-bold underline">Thêm câu hỏi vào bộ đề</Link>}
+            <label className="grid gap-1 font-bold">
               Tệp bài làm
-              <input type="file" name="submission" accept={DOCUMENTS} required multiple className={FIELD} />
-              <span className="text-sm font-normal text-muted">PDF, PNG hoặc JPEG. Tối đa 8 trang, 24 MiB mỗi tệp và 96 MiB tổng lượt tải.</span>
+              <input type="file" name="submission" accept={DOCUMENTS} required multiple disabled={!exam?.questions.length} className={FIELD} />
+              <span className="text-sm font-normal text-muted">PDF, PNG hoặc JPEG theo thứ tự trang. Tối đa 8 trang, 24 MiB mỗi tệp và 96 MiB tổng lượt tải.</span>
             </label>
-            <div key={mode} className="contents">
-              {(originalRequired || freeForm) && (
-                <label className="grid gap-1 font-bold">
-                  Đề gốc {freeForm && "(tùy chọn cùng danh sách câu)"}
-                  <input type="file" name="original" accept={freeForm ? `${DOCUMENTS},.txt` : DOCUMENTS} required={originalRequired} className={FIELD} />
-                </label>
-              )}
-              {mode !== "template_free_multiple_choice" && (
-                <label className="grid gap-1 font-bold">
-                  {freeForm ? "Danh sách câu JSON (tùy chọn cùng đề gốc)" : "Định nghĩa mẫu JSON"}
-                  <input type="file" name="metadata" accept=".json" required={written} className={FIELD} />
-                </label>
-              )}
-              {written && (
-                <label className="grid gap-1 font-bold">
-                  Ảnh tham chiếu mẫu (tùy chọn)
-                  <input type="file" name="reference" accept=".png,.jpg,.jpeg" className={FIELD} />
-                </label>
-              )}
-            </div>
-            <div className="sm:col-span-2">
-              <Button type="submit" variant="primary">
+            <div>
+              <Button type="submit" variant="primary" disabled={!exam?.questions.length}>
                 {pending && <Spinner />}
                 {pending ? "Đang nhận diện…" : "Chạy nhận diện"}
               </Button>
@@ -215,7 +201,7 @@ export function RecognitionPage() {
           </fieldset>
           {error && <p role="alert" className="mt-4 font-bold text-pen-deep">{error}</p>}
         </form>
-        {data && <Results key={data.result.document_id} {...data} />}
+        {data && exam && <Results key={data.result.document_id} {...data} questions={exam.questions} />}
       </BannerSheet>
     </main>
   );

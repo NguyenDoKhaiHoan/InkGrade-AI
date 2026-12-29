@@ -8,6 +8,7 @@ from pathlib import Path, PureWindowsPath
 from threading import Lock
 
 from fastapi import APIRouter, HTTPException, Request, Response
+from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from python_multipart.exceptions import MultipartParseError
 from starlette.concurrency import run_in_threadpool
 from starlette.datastructures import UploadFile
@@ -25,6 +26,22 @@ DOCUMENT_SUFFIXES = {".pdf", ".png", ".jpg", ".jpeg"}
 
 class UploadTooLarge(MultiPartException):
     pass
+
+
+class ExamQuestion(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+    id: str = Field(min_length=1, max_length=120)
+    number: int = Field(strict=True, ge=1, le=999)
+    text: str = Field(min_length=1)
+
+
+class ExamSnapshot(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+    id: str = Field(min_length=1, max_length=120)
+    title: str = Field(min_length=1)
+    questions: list[ExamQuestion] = Field(min_length=1, max_length=999)
 
 
 async def bounded_upload(request):
@@ -64,17 +81,56 @@ async def read_document(file, *, suffixes=DOCUMENT_SUFFIXES, limit=MAX_FILE_BYTE
     return filename, data
 
 
+def request_from_exam(snapshot, documents):
+    from ink_annotator.cv_release import FREE_FORM, InputDocument, ReleaseRequest
+
+    try:
+        exam = ExamSnapshot.model_validate_json(snapshot)
+    except ValidationError as error:
+        raise HTTPException(422, "Dữ liệu bộ đề không hợp lệ. Kiểm tra lại nội dung và số thứ tự các câu.") from error
+
+    questions = sorted(exam.questions, key=lambda question: question.number)
+    if (len({question.number for question in questions}) != len(questions)
+            or len({question.id for question in questions}) != len(questions)):
+        raise HTTPException(422, "Bộ đề có câu hỏi trùng số thứ tự hoặc mã câu.")
+
+    text = "\n".join([exam.title, "", *(f"{question.number}. {question.text}" for question in questions)])
+    original = InputDocument("exam.txt", text.encode("utf-8"))
+    metadata = {
+        "exam_id": exam.id,
+        "verified": True,
+        "original_sha256": original.digest,
+        "questions": [
+            {"number": str(question.number), "question_id": question.id, "question_text": question.text}
+            for question in questions
+        ],
+    }
+    return ReleaseRequest(exam.id, FREE_FORM, documents, original, metadata)
+
+
 async def release_request(form):
+    from ink_annotator.cv_release import InputDocument
+
+    files = form.getlist("submission")
+    if not 1 <= len(files) <= MAX_SUBMISSION_FILES:
+        raise HTTPException(422, "Cần từ 1 đến 8 tệp bài làm.")
+
+    snapshot = form.get("exam")
+    if snapshot is not None:
+        if not isinstance(snapshot, str) or len(form.getlist("exam")) != 1 or set(form) != {"exam", "submission"}:
+            raise HTTPException(422, "Gửi dữ liệu của một bộ đề cùng các tệp bài làm.")
+        documents = tuple([InputDocument(*await read_document(file)) for file in files])
+        return request_from_exam(snapshot, documents)
+    return await release_request_with_template(form, files)
+
+
+async def release_request_with_template(form, files):
     from ink_annotator.cv_release import FREE_FORM, MCQ, MODES, WRITTEN, InputDocument, ReleaseRequest
 
     mode = form.get("document_type")
     exam_id = form.get("exam_id")
     if mode not in MODES or not isinstance(exam_id, str) or not 0 < len(exam_id.strip()) <= 120:
         raise HTTPException(422, "Cần mã đề (tối đa 120 ký tự) và dạng tài liệu hợp lệ.")
-
-    files = form.getlist("submission")
-    if not 1 <= len(files) <= MAX_SUBMISSION_FILES:
-        raise HTTPException(422, "Cần từ 1 đến 8 tệp bài làm.")
 
     original = form.get("original")
     metadata = form.get("metadata")
@@ -143,7 +199,7 @@ async def recognize_submission(request: Request, response: Response):
             raise HTTPException(503, "Không khởi tạo được OCR. Kiểm tra manifest và phụ thuộc của CV.") from None
 
         parser = MultiPartParser(request.headers, bounded_upload(request), max_files=MAX_SUBMISSION_FILES + 3,
-                                 max_fields=2, max_part_size=1024)
+                                 max_fields=2, max_part_size=MAX_METADATA_BYTES)
         try:
             form = await parser.parse()
         except UploadTooLarge as error:

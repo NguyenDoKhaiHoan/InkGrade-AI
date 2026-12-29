@@ -16,7 +16,7 @@ npm run build
 
 Tài khoản dùng thử: `giaovien@inkgrade.demo` / `inkgrade`. Trang đăng nhập có nút điền sẵn.
 
-Mục **Nhận diện** gửi ảnh hoặc PDF tới pipeline OCR qua FastAPI, kể cả khi các màn quản lý lớp và bộ đề chạy bằng tài khoản thử. [Cấu hình Backend OCR](../computer-vision/annotation-tool/README.md)
+Trong mục **Nhận diện**, chọn bộ đề đã lưu và tải ảnh hoặc PDF bài làm. FastAPI tự tạo đề tham chiếu và danh sách câu từ bộ đề đã chọn. OCR hoạt động với tài khoản thử trên giao diện. [Cấu hình Backend OCR](../computer-vision/annotation-tool/README.md)
 
 ## Dữ liệu giả lập
 
