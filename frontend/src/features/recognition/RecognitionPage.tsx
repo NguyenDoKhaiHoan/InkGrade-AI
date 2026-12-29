@@ -175,17 +175,21 @@ function Results({ result, previews }: RecognitionResponse) {
       {result.pages.map((page) => {
         const preview = previews.find((item) => item.page_number === page.page_number);
         const lines = page.ocr_lines.flatMap(({ text }) => text ? [text] : []);
+        const reasons = page.review_reasons.filter((reason) =>
+          reason !== "registration_failed" || !page.review_reasons.includes("auto_reference_fallback"));
+        const summary = page.questions.length ? `${page.questions.length} câu nhận diện`
+          : lines.length ? `${lines.length} dòng OCR` : "Chưa đọc được nội dung";
         return (
           <details key={page.page_id} open={page.page_number === 1} className="rounded-3xl border border-line bg-white p-5">
             <summary className="cursor-pointer font-extrabold">
-              Trang {page.page_number} · {page.questions.length} câu nhận diện
+              Trang {page.page_number} · {summary}
               {page.source_document && <span className="ml-2 break-all text-sm font-normal text-muted">{page.source_document.filename}</span>}
             </summary>
             <div className="mt-4 grid gap-5 xl:grid-cols-2">
               {preview && <img src={`data:image/jpeg;base64,${preview.jpeg_base64}`} alt={`Vùng nhận diện trên trang ${page.page_number}`} className="h-auto w-full rounded-xl border border-line" />}
               <div className="flex min-w-0 flex-col gap-3">
                 <ProcessingErrors errors={page.processing_errors} />
-                {!!page.review_reasons.length && <p className="break-words text-sm text-muted">{page.review_reasons.map((reason) => WARNINGS[reason] ?? ERRORS[reason] ?? reason).join(" · ")}</p>}
+                {!!reasons.length && <p className="break-words text-sm text-muted">{reasons.map((reason) => WARNINGS[reason] ?? ERRORS[reason] ?? reason).join(" · ")}</p>}
                 {page.questions.map((question) => {
                   const { answer_state, selected_options, canceled_options, ambiguous_options } = question.resolved_prediction;
                   const answer = question.raw_recognized_answer || selected_options.join(", ");
@@ -206,7 +210,7 @@ function Results({ result, previews }: RecognitionResponse) {
                   );
                 })}
                 {!!lines.length && (
-                  <details>
+                  <details open={page.questions.length === 0}>
                     <summary className="cursor-pointer font-bold">Văn bản OCR theo dòng</summary>
                     <p className="mt-2 whitespace-pre-wrap [overflow-wrap:anywhere]">{lines.join("\n")}</p>
                   </details>
