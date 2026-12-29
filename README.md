@@ -18,7 +18,7 @@ InkGrade AI là dự án hỗ trợ giáo viên chấm bài kiểm tra tiếng A
 
 Cây thư mục đầy đủ và hướng dẫn kiểm kê nằm trong [bản mô tả bộ khung](docs/project-overview/repository-layout.md).
 
-## Chạy bộ khung
+## Chạy ứng dụng
 
 **Backend** dùng Python 3.11. Chạy trong `backend/`, với môi trường ảo đã được kích hoạt theo [hướng dẫn backend](backend/README.md).
 
@@ -37,6 +37,10 @@ npm ci
 npm run dev
 ```
 
-Mở `http://localhost:5173` để xem trang khởi động. Xem [hướng dẫn kiểm thử](testing/README.md) để chạy smoke test Chromium trên bản build.
+Mở `http://localhost:5173`, chọn **Dùng tài khoản thử** rồi **Đăng nhập** để dùng giao diện giáo viên. Xem [hướng dẫn kiểm thử](testing/README.md) để chạy smoke test Chromium trên bản build.
+
+## Nhận diện bài làm bằng CV
+
+Mục **Nhận diện** gửi ảnh hoặc PDF đến FastAPI và hiển thị ảnh đánh dấu vùng, văn bản OCR và ứng viên đáp án để giáo viên đối chiếu. Bản tích hợp chạy cục bộ với checkpoint được cấu hình bên ngoài Git. Luồng lớp học, bộ đề và chấm điểm trên giao diện hiện dùng dữ liệu demo. [Cài đặt và chạy OCR](computer-vision/annotation-tool/README.md)
 
 

@@ -20,3 +20,5 @@ python -m uvicorn app.main:app --reload
 ```
 
 `GET /health` trả về `{"status":"ok"}` khi ứng dụng phục vụ HTTP. Kiểm thử không cần kết nối database.
+
+`POST /api/cv/recognize` chạy Ink Annotator cho trang **Nhận diện**, khi có `INKGRADE_CV_MANIFEST` và bộ phụ thuộc `requirements-cv.txt`. [Khởi động CV và thông số endpoint](../computer-vision/annotation-tool/README.md)

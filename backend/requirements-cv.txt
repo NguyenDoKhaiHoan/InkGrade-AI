@@ -1,0 +1,3 @@
+-r requirements.txt
+-e ../computer-vision/annotation-tool[torch,paddle,pdf]
+paddlepaddle==3.3.1

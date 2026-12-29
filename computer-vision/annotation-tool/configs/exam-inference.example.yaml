@@ -1,0 +1,9 @@
+profile: mvp
+device: cpu
+batch_size: 4
+imgsz: 960
+weights: C:/inkgrade-models/handwritten_detection/best.pt
+paddle_det: C:/inkgrade-models/printed_detection
+paddle_rec: C:/inkgrade-models/printed_ocr
+recognition_profiles:
+  mvp: C:/inkgrade-models/handwritten_ocr

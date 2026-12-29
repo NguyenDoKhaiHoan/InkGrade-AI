@@ -1,0 +1,47 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "InkGrade CV page result draft v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "exam_id", "template_version", "submission_id", "page_number", "image_width", "image_height", "coordinate_frame", "content_trust", "matching_status", "requires_review", "warnings", "regions"],
+  "properties": {
+    "schema_version": {"const": "1.0-draft"},
+    "exam_id": {"type": "string", "minLength": 1},
+    "template_version": {"type": "string", "minLength": 1},
+    "submission_id": {"type": "string", "minLength": 1},
+    "page_number": {"type": "integer", "minimum": 1},
+    "image_width": {"type": "integer", "minimum": 1},
+    "image_height": {"type": "integer", "minimum": 1},
+    "coordinate_frame": {"const": "submission_pixels_xyxy"},
+    "content_trust": {"const": "untrusted_text_data"},
+    "matching_status": {"enum": ["matched", "uncertain", "unmatched"]},
+    "requires_review": {"type": "boolean"},
+    "warnings": {"type": "array", "items": {"type": "string"}, "uniqueItems": true},
+    "regions": {"type": "array", "items": {"$ref": "#/$defs/region"}}
+  },
+  "$defs": {
+    "region": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["question_id", "bounding_box", "text_type", "region_role", "recognized_text", "recognition_confidence", "recognition_confidence_method", "matching_status", "requires_review", "warnings"],
+      "properties": {
+        "question_id": {"type": ["string", "null"], "minLength": 1},
+        "bounding_box": {"type": "array", "minItems": 4, "maxItems": 4, "items": {"type": "number", "minimum": 0}},
+        "text_type": {"enum": ["printed", "handwritten", "mixed", "unknown"]},
+        "region_role": {"enum": ["question_number", "question_region", "answer_region", "student_information", "instruction_region", "crossed_out_text", "unknown"]},
+        "recognized_text": {"type": ["string", "null"]},
+        "recognition_confidence": {"type": ["number", "null"], "minimum": 0, "maximum": 1},
+        "recognition_confidence_method": {"type": ["string", "null"], "minLength": 1},
+        "matching_status": {"enum": ["mapped", "uncertain", "unmatched"]},
+        "requires_review": {"type": "boolean"},
+        "warnings": {"type": "array", "items": {"type": "string"}, "uniqueItems": true},
+        "added_ink_fraction": {"type": "number", "minimum": 0, "maximum": 1},
+        "answer_status": {"enum": ["not_applicable", "unknown", "no_added_content_detected", "added_content_candidate"]}
+      },
+      "allOf": [
+        {"if": {"properties": {"region_role": {"const": "answer_region"}}}, "then": {"properties": {"question_id": {"type": "string", "minLength": 1}}}},
+        {"if": {"properties": {"recognition_confidence": {"type": "number"}}}, "then": {"properties": {"recognition_confidence_method": {"type": "string", "minLength": 1}, "recognized_text": {"type": "string"}}}}
+      ]
+    }
+  }
+}

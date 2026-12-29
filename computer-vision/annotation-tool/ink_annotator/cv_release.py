@@ -1,0 +1,490 @@
+"""Unified local CV release service. Inputs and review never trigger grading."""
+from dataclasses import dataclass
+from hashlib import sha256
+import json
+import logging
+from pathlib import Path
+from statistics import median
+from tempfile import TemporaryDirectory
+from threading import RLock
+from time import perf_counter
+from uuid import uuid4
+
+import cv2
+from jsonschema import Draft202012Validator
+
+from .answer_state_resolver_v2 import ResolverPolicy
+from .demo_workflow import MAX_DOCUMENT_PAGES, MAX_INPUT_BYTES, PageLimitExceeded, stage_document
+from .exam_service import ExamService, PageInput
+from .layout_inference_v2 import classify_layout, layout_from_images, torch_classifier, verified_template
+from .layout_parser_v2 import LayoutConfig, line_record
+from .mcq_focused_ocr import retry_missing_labels
+from .multiple_choice import pdf_lines
+from .ocr_pipeline import load_image
+from .question_numbers import original_question_catalog
+from .schema import inside
+from .unpaired_circle_marks import (REVISION as MCQ_CIRCLE_REVISION, circle_evidence,
+                                    circle_evidence_with_crop_jitter, resolve_unpaired_circle,
+                                    standalone_label_evidence)
+
+
+MCQ, WRITTEN, FREE_FORM, FREE_MCQ = ("template_based_multiple_choice", "template_based_written_answers",
+                                     "free_form_handwritten_answers", "template_free_multiple_choice")
+MODES = (MCQ, WRITTEN, FREE_FORM, FREE_MCQ)
+FAILURES = (ValueError, RuntimeError, OSError, cv2.error)
+SCHEMA_PATH = Path(__file__).parent/"contracts"/"cv-release-result.schema.json"
+HANDWRITING_REVISION = "handwriting-roi-number-v2"
+logger = logging.getLogger(__name__)
+
+
+@dataclass(frozen=True)
+class InputDocument:
+    name: str
+    data: bytes
+
+    @property
+    def digest(self):
+        return sha256(self.data).hexdigest()
+
+    @property
+    def pdf(self):
+        return self.data if Path(self.name).suffix.lower() == ".pdf" else None
+
+
+@dataclass(frozen=True)
+class ReleaseRequest:
+    exam_id: str
+    document_type: str
+    submission: InputDocument | tuple[InputDocument, ...]
+    original: InputDocument | None = None
+    template_metadata: dict | None = None
+    reference_raster: InputDocument | None = None
+
+    @property
+    def submission_documents(self):
+        return self.submission if isinstance(self.submission, tuple) else (self.submission,)
+
+    @property
+    def submission_digest(self):
+        files = self.submission_documents
+        if len(files) == 1:
+            return files[0].digest
+        return digest([{"filename": doc.name, "sha256": doc.digest} for doc in files])
+
+
+def digest(result):
+    data = json.dumps(result, sort_keys=True, ensure_ascii=False, separators=(",", ":"), allow_nan=False)
+    return sha256(data.encode("utf-8")).hexdigest()
+
+
+def file_digest(path):
+    with Path(path).open("rb") as stream:
+        checksum = sha256()
+        for block in iter(lambda: stream.read(1024*1024), b""):
+            checksum.update(block)
+    return checksum.hexdigest()
+
+
+def verify_result(result):
+    Draft202012Validator(json.loads(SCHEMA_PATH.read_text(encoding="utf-8"))).validate(result)
+    pages, candidates = set(), set()
+    for page in result["pages"]:
+        if page["page_id"] in pages:
+            raise ValueError("Duplicate page identity")
+        pages.add(page["page_id"])
+        for item in page["questions"]:
+            if item["candidate_id"] in candidates:
+                raise ValueError("Duplicate answer candidate")
+            candidates.add(item["candidate_id"])
+        regions = [*page["layout"], *page["ocr_lines"]]
+        regions.extend(box for q in page["questions"] for box in q["bounding_boxes"])
+        if any(not inside(box["bbox_xyxy"], page["image_width"], page["image_height"]) for box in regions):
+            raise ValueError("Result contains a box outside the original raster")
+    return result
+
+
+def error(stage, code):
+    return {"stage": stage, "code": code}
+
+
+def region(role, bbox, **extra):
+    return {"role": role, "bbox_xyxy": bbox, **extra}
+
+
+def diagnostic_bundle(trace, root, number):
+    image_root = root/f"page-{number}-ocr"
+    crops = {}
+    for kind, field in (("line", "crop_files"), ("number", "prefix_crop_files"),
+                        ("answer", "answer_text_crop_files")):
+        for line_id, filename in trace.get(field, {}).items():
+            path = image_root/Path(filename).name
+            if path.is_file():
+                crops[f"{kind}:{line_id}"] = path.read_bytes()
+    return {"trace": trace, "crops": crops}
+
+
+def release_envelope(req, manifest):
+    return {"schema_version": "inkgrade.cv.release.1", "release_id": manifest["release_id"],
+            "document_id": "cv-"+uuid4().hex, "exam_id": req.exam_id.strip(), "document_type": req.document_type,
+            "experimental": req.document_type == FREE_MCQ, "content_trust": "untrusted_text_data",
+            "submission_sha256": req.submission_digest, "original_sha256": req.original.digest if req.original else None,
+            "pages": [], "processing_errors": [], "requires_review": True, "grading_eligible": False,
+            "model_versions": {name: entry["version"] for name, entry in manifest["models"].items()}}
+
+
+def page_envelope(document_id, number, width, height):
+    return {"page_id": f"{document_id}:p{number}", "page_number": number, "image_width": width, "image_height": height,
+            "layout": [], "ocr_lines": [], "questions": [], "processing_errors": [], "review_reasons": [],
+            "processing_time_ms": 0, "requires_review": True}
+
+
+def question(prefix, index, *, key, text, raw_text=None, raw=None, status="unknown",
+             selected=(), canceled=(), ambiguous=(), boxes=(), confidence=None, reasons=()):
+    return {"candidate_id": f"{prefix}:q{index}", "question_id": str(key) if key is not None else None,
+            "question_type": "multiple_choice" if raw_text is None and isinstance(raw, list) else "written",
+            "question_text": text, "raw_recognized_answer": raw_text, "raw_prediction": raw,
+            "resolved_prediction": {"answer_state": status, "selected_options": list(selected),
+                                    "canceled_options": list(canceled), "ambiguous_options": list(ambiguous)},
+            "bounding_boxes": list(boxes), "confidence": confidence if confidence is not None else {},
+            "review_reasons": list(dict.fromkeys([*reasons, *([] if key is not None else ["missing_question_id"])])),
+            "requires_review": True, "grading_eligible": False}
+
+
+def written_page(source, page):
+    matched = page.get("matching_status") == "matched"
+    free = page.get("document_type") == "free_form_handwritten_answer_sheet"
+    entries = page.get("questions", []) if matched else page.get("free_form_answers", []) if free else []
+    tick = perf_counter()
+    questions = []
+    for index, q in enumerate(entries, 1):
+        state = q.get("answer_status", "answered" if q.get("recognized_answer") else "unknown")
+        key = q.get("question_id")
+        reasons = [*q.get("warnings", ()), *q.get("review_reasons", ()), *page.get("warnings", ())]
+        if q.get("answer_evidence"):
+            reasons.append(q["answer_evidence"])
+        if key is None:
+            state = "unknown"
+        questions.append(question(source["page_id"], index, key=key, text=q.get("question_text"),
+            raw_text=q.get("recognized_answer"), raw=q, status=state,
+            boxes=[region("answer_region", box) for box in q.get("bounding_boxes", ())],
+            confidence={"detection": q.get("detection_confidence"), "recognition": q.get("recognition_confidence")},
+            reasons=reasons))
+    if not matched and not free:
+        source["processing_errors"].append(error("layout", "template_not_matched"))
+    if not questions:
+        source["review_reasons"].append("no_reliable_answer_mapping")
+    source["questions"] = questions
+    source["layout"] = [region(item["region_role"], item["bounding_box"], question_id=item.get("question_id"))
+                        for item in page["layout_regions"] if item.get("bounding_box")]
+    source["ocr_lines"] = [region(line.get("region_role", "unknown"), line["bounding_box"],
+                                  text=line["recognized_text"], engine=line.get("ocr_engine"),
+                                  confidence=line["recognition_confidence"], raw_ocr=line.get("raw_ocr"),
+                                  normalized_ocr=line.get("normalized_ocr"), ocr_status=line.get("ocr_status"),
+                                  token_score=line.get("ocr_token_score"), reasons=line.get("routing_reasons", []),
+                                  question_id=line.get("question_id"), detection_confidence=line.get("detection_confidence"))
+                           for line in page["lines"]]
+    source["handwriting_pipeline_revision"] = HANDWRITING_REVISION
+    source["latency_ms"] = page.get("latency_ms", {})
+    if free:
+        source["question_number_evidence"] = page.get("question_number_evidence", {})
+        source["unassigned_handwriting_line_ids"] = page.get("unassigned_handwriting_line_ids", [])
+    for value in page.get("warnings", ()):
+        code = value.lower()
+        if ("failed" in code or "unavailable" in code) and ("ocr" in code or "detection" in code or "inference" in code):
+            source["processing_errors"].append(error("ocr", value.split(":", 1)[0]))
+    source["review_reasons"].extend(page.get("warnings", ()))
+    source["processing_time_ms"] = page.get("processing_time_ms", 0)+(perf_counter()-tick)*1000
+
+
+class ReleaseService:
+    """One instance per worker. The lock serializes access to the existing lazy OCR engines."""
+
+    def __init__(self, manifest, work_root, *, exam_service=None, crop_infer=None, raster_ocr=None, raster_crop_ocr=None):
+        self.manifest = manifest
+        self.work_root = Path(work_root)
+        self.work_root.mkdir(parents=True, exist_ok=True)
+        self._exam = exam_service
+        self._classifier = crop_infer
+        self._raster_ocr = raster_ocr
+        self._raster_crop_ocr = raster_crop_ocr
+        self._lock = RLock()
+        self.config = LayoutConfig(**manifest["mcq"]["layout"])
+        self.resolver = ResolverPolicy(**manifest["mcq"]["resolver"])
+
+    @property
+    def exam(self):
+        if self._exam is None:
+            entry = self.manifest["written"]
+            config = Path(entry["config_path"])
+            if file_digest(config) != entry["config_sha256"]:
+                raise ValueError("Written model configuration does not match the release")
+            for name in ("handwritten_detection", "handwritten_ocr", "printed_detection", "printed_ocr"):
+                model = self.manifest["models"][name]
+                for record in [*model["weight_files"], *model["configuration_files"]]:
+                    if file_digest(record["path"]) != record["sha256"]:
+                        raise ValueError(f"{name} file does not match the release")
+            self._exam = ExamService.from_config(config, device="cpu")
+        return self._exam
+
+    @property
+    def classifier(self):
+        if self._classifier is None:
+            import torch
+            from scripts.evaluate_answer_resolver_v2 import open_classifier
+
+            entry = self.manifest["models"]["mcq_classifier"]
+            checkpoint = Path(entry["checkpoint_path"])
+            if file_digest(checkpoint) != entry["sha256"]:
+                raise ValueError("Release classifier does not match its frozen digest")
+            self._classifier = torch_classifier(*open_classifier(checkpoint, torch.device("cpu")))
+        return self._classifier
+
+    def ocr(self, doc, number, image):
+        glyphs = pdf_lines(doc.pdf, number, image.shape) if doc.pdf else []
+        if glyphs:
+            return glyphs, "pdf_text_layer"
+        if self._raster_ocr is not None:
+            return self._raster_ocr(image), "raster_ocr"
+        from scripts.collect_layout_v2_ocr import ocr_view
+        return [line_record(line) for line in ocr_view(self.exam, image)], "paddleocr"
+
+    def focused_ocr(self, crops):
+        if self._raster_crop_ocr is not None:
+            return self._raster_crop_ocr(crops)
+        with self.exam.inference_lock:
+            return self.exam.pipeline.paddle_recognizer.recognize_crops(crops)
+
+    def run(self, request, *, diagnostics=False):
+        if (request.document_type not in MODES or not isinstance(request.exam_id, str) or
+                not request.exam_id.strip() or len(request.exam_id) > 120):
+            raise ValueError("Cần mã đề hợp lệ và dạng tài liệu đã hỗ trợ.")
+        files = request.submission_documents
+        if not files or any(not isinstance(doc, InputDocument) for doc in files):
+            raise ValueError("Cần ít nhất một tệp bài làm.")
+        for doc in (*files, request.original, request.reference_raster):
+            if doc is not None and (not doc.data or len(doc.data) > MAX_INPUT_BYTES):
+                raise ValueError("Tệp phải có nội dung và tối đa 24 MiB.")
+        with self._lock, TemporaryDirectory(dir=self.work_root, prefix="cv-release-") as stage:
+            return self._run(request, Path(stage), diagnostics=diagnostics)
+
+    def _run(self, req, stage, *, diagnostics=False):
+        started = perf_counter()
+        envelope = release_envelope(req, self.manifest)
+        doc_id = envelope["document_id"]
+        originals, ref_previews, submissions = [], {}, []
+        try:
+            for index, doc in enumerate(req.submission_documents, 1):
+                available = MAX_DOCUMENT_PAGES-len(submissions)
+                if not available:
+                    raise PageLimitExceeded()
+                file_pages = stage_document(doc.data, doc.name, stage/"submission"/str(index), max_pages=available)
+                submissions.extend((index, doc, page) for page in file_pages)
+        except PageLimitExceeded:
+            submissions.clear()
+            envelope["processing_errors"].append(error("input", "submission_page_limit_exceeded"))
+        except FAILURES:
+            submissions.clear()
+            envelope["processing_errors"].append(error("input", "invalid_submission_document"))
+        with_original = req.document_type in {WRITTEN, MCQ}
+        if with_original and req.original is None:
+            envelope["processing_errors"].append(error("input", "original_required"))
+        if submissions and with_original and req.original:
+            try:
+                originals = stage_document(req.original.data, req.original.name, stage/"original")
+                ref_previews = {page.number: page.path.read_bytes() for page in originals}
+            except FAILURES:
+                envelope["processing_errors"].append(error("input", "invalid_original_document"))
+        if not envelope["processing_errors"] and len(originals) and len(originals) != len(submissions):
+            envelope["processing_errors"].append(error("alignment", "page_count_mismatch"))
+        metadata, catalog = {}, None
+        if req.document_type == FREE_FORM and req.template_metadata is not None:
+            try:
+                if not isinstance(req.template_metadata, dict):
+                    raise ValueError("Question catalog must be an object")
+                catalog = original_question_catalog(req.template_metadata, envelope["exam_id"],
+                                                    req.original.digest if req.original else None)
+                if Path(req.original.name).suffix.lower() == ".txt":
+                    req.original.data.decode("utf-8-sig")
+                else:
+                    refs = stage_document(req.original.data, req.original.name, stage/"original-catalog")
+                    ref_previews = {page.number: page.path.read_bytes() for page in refs}
+            except FAILURES:
+                envelope["processing_errors"].append(error("template", "invalid_original_question_catalog"))
+        elif req.template_metadata is not None:
+            if isinstance(req.template_metadata, dict):
+                rows = req.template_metadata.get("pages", [req.template_metadata])
+                if isinstance(rows, list) and all(isinstance(row, dict) and type(row.get("page_number")) is int for row in rows):
+                    metadata = {row["page_number"]: row for row in rows}
+                    if len(metadata) != len(rows):
+                        envelope["processing_errors"].append(error("template", "duplicate_template_page"))
+                else:
+                    envelope["processing_errors"].append(error("template", "invalid_template_metadata"))
+            else:
+                envelope["processing_errors"].append(error("template", "invalid_template_metadata"))
+        if with_original and any(row.get("exam_id") not in (None, envelope["exam_id"]) for row in metadata.values()):
+            envelope["processing_errors"].append(error("template", "exam_id_mismatch"))
+        custom_refs = None
+        if req.reference_raster and req.document_type == WRITTEN and not envelope["processing_errors"]:
+            try:
+                custom_refs = stage_document(req.reference_raster.data, req.reference_raster.name, stage/"reference", pdf=False)
+            except FAILURES:
+                envelope["processing_errors"].append(error("input", "invalid_template_reference"))
+            if custom_refs and len(submissions) != len(custom_refs):
+                envelope["processing_errors"].append(error("alignment", "reference_page_count_mismatch"))
+        previews, traces = {}, {}
+        multi_file = len(req.submission_documents) > 1
+        for i, (file_index, source_doc, staged) in enumerate(submissions):
+            tick = perf_counter()
+            image, orientation = load_image(staged.path)
+            number = i+1
+            h, w = image.shape[:2]
+            page = page_envelope(doc_id, number, w, h)
+            if multi_file:
+                page["source_document"] = {"file_index": file_index, "filename": Path(source_doc.name).name,
+                                           "page_number": staged.number}
+            if not envelope["processing_errors"]:
+                try:
+                    if req.document_type in {MCQ, FREE_MCQ}:
+                        if orientation != 1:
+                            page["processing_errors"].append(error("input", "exif_rotation_requires_normalized_upload"))
+                        else:
+                            reference = originals[i].path if len(originals) > i else None
+                            self._choice(req, page, image, reference, metadata.get(number),
+                                         submission_doc=source_doc, submission_page=staged.number)
+                    else:
+                        if req.document_type == WRITTEN:
+                            definition = metadata.get(number)
+                            ref = custom_refs[i].path if custom_refs else originals[i].path
+                            if (not definition or definition.get("exam_id") != envelope["exam_id"] or
+                                    sha256(ref.read_bytes()).hexdigest() != definition.get("reference_sha256") or
+                                    req.original.pdf and req.original.digest != definition.get("print_pdf_sha256")):
+                                page["processing_errors"].append(error("template", "written_template_identity_mismatch"))
+                            else:
+                                path = stage/f"definition-{number}.json"
+                                path.write_text(json.dumps(definition), encoding="utf-8")
+                                self._written(page, PageInput(staged.path, number, ref, path), doc_id, "template_based_exam",
+                                              trace_root=stage/"diagnostics" if diagnostics else None, traces=traces)
+                        else:
+                            self._written(page, PageInput(staged.path, number, question_catalog=catalog), doc_id,
+                                          "free_form_handwritten_answer_sheet", trace_root=stage/"diagnostics" if diagnostics else None,
+                                          traces=traces)
+                except FAILURES:
+                    logger.exception("CV inference failed for %s on page %s", req.document_type, number)
+                    page["processing_errors"].append(error("inference", "pipeline_failed"))
+            else:
+                page["review_reasons"].append("document_input_requires_review")
+            page["processing_time_ms"] = (perf_counter()-tick)*1000
+            page["review_reasons"] = list(dict.fromkeys(page["review_reasons"]))
+            envelope["pages"].append(page)
+            previews[number] = {"submission": staged.path.read_bytes(), "original": ref_previews.get(number)}
+        envelope["processing_time_ms"] = (perf_counter()-started)*1000
+        envelope["status"] = "review_required" if not envelope["processing_errors"] and any(
+            p["questions"] for p in envelope["pages"]) else "blocked"
+        return {"result": verify_result(envelope), "previews": previews, "traces": traces}
+
+    def _written(self, page, item, doc_id, mode, *, trace_root, traces):
+        options, trace = {}, {}
+        if trace_root is not None:
+            options = {"preview_dir": trace_root, "traces": trace}
+        submitted = self.exam.process_submission([item], doc_id, document_mode=mode, **options)
+        written_page(page, submitted["pages"][0])
+        if item.page_number in trace:
+            traces[item.page_number] = diagnostic_bundle(trace[item.page_number], trace_root, item.page_number)
+
+    def _choice(self, req, page, image, original_path, template, *, submission_doc, submission_page):
+        number = page["page_number"]
+        if req.document_type == MCQ:
+            reference, orientation = load_image(original_path)
+            if orientation != 1:
+                page["processing_errors"].append(error("input", "original_exif_rotation_requires_normalized_upload"))
+                return
+            height, width = reference.shape[:2]
+            if template is not None:
+                try:
+                    base = verified_template(template, source_sha256=req.original.digest, page=number, width=width, height=height)
+                except ValueError:
+                    page["processing_errors"].append(error("template", "verified_metadata_mismatch"))
+                    return
+                page["layout_source"] = "verified_metadata"
+            else:
+                try:
+                    lines, source = self.ocr(req.original, number, reference)
+                except FAILURES:
+                    page["processing_errors"].append(error("ocr", "original_ocr_failed"))
+                    return
+                base = layout_from_images(reference, lines, config=self.config)
+                page["original_ocr_lines"] = [{"text": line.text, "bbox_xyxy": list(line.box)} for line in lines]
+                page["layout_source"] = source
+            layout = layout_from_images(image, (), template=(reference, base),
+                                        support_floor=self.manifest["mcq"]["registration_support_floor"])
+            page["registration"] = layout["registration"]
+            if not layout["registration"]["success"]:
+                page["processing_errors"].append(error("registration", "registration_failed"))
+                return
+        else:
+            try:
+                lines, source = self.ocr(submission_doc, submission_page, image)
+            except FAILURES:
+                page["processing_errors"].append(error("ocr", "submission_ocr_failed"))
+                return
+            layout = layout_from_images(image, lines, config=self.config, unpaired_review=True)
+            if source == "paddleocr" or self._raster_crop_ocr is not None:
+                try:
+                    retry_missing_labels(image, lines, layout, self.focused_ocr, self.config)
+                except FAILURES:
+                    page["review_reasons"].append("focused_printed_ocr_failed")
+            page["layout_source"] = source
+            page["ocr_lines"] = [region("printed_candidate", list(line.box), text=line.text, engine=source,
+                                        confidence=None) for line in lines]
+        if not layout["questions"]:
+            page["processing_errors"].append(error("layout", "no_questions_detected"))
+            return
+        outcome = classify_layout(image, layout, self.classifier, self.resolver)
+        unpaired = req.document_type == FREE_MCQ
+        if unpaired:
+            gray = cv2.cvtColor(image, cv2.COLOR_BGR2GRAY)
+            page["mcq_pipeline_revision"] = MCQ_CIRCLE_REVISION
+        for index, q in enumerate(outcome["questions"], 1):
+            answer = q["answer"]
+            boxes = [region("question_region", q["bbox"])] if q.get("bbox") else []
+            boxes += [region("option_region", item["bbox"], option_label=item["label"]) for item in q["options"]]
+            confidence = {"option_probabilities": {r["label"]: r["probabilities"] for r in q["raw_classifier"]
+                                                    if r["label"] is not None}}
+            reasons = [*q.get("warnings", ()), q["resolver_audit"]["decision_reason"]]
+            if unpaired:
+                option_boxes = {item["label"]: item["label_bbox"] for item in q["options"] if item.get("label_bbox")}
+                standalone = q.get("option_style") == "underlined_error_choices"
+                if standalone and option_boxes:
+                    unit = median(box[3]-box[1] for box in option_boxes.values())/(1+2*self.config.pad_y)
+                    evidence = {label: standalone_label_evidence(gray, box, unit) for label, box in option_boxes.items()}
+                    confidence["option_style"] = q["option_style"]
+                else:
+                    evidence = {label: circle_evidence(gray, box, pad_y=self.config.pad_y) for label, box in option_boxes.items()}
+                identified = (q["question_id"] is not None and len(q["options"]) == 4 and
+                              (q.get("complete") or set(q.get("warnings", ())) == {"inline_option_geometry_requires_review"}))
+                status, candidates, reason = resolve_unpaired_circle(evidence, identified=identified,
+                                                                     classifier_rows=q["raw_classifier"],
+                                                                     expanded_search=standalone)
+                if reason == "insufficient_visible_circle_evidence" and not standalone:
+                    retry = {label: circle_evidence_with_crop_jitter(gray, box, pad_y=self.config.pad_y)
+                             for label, box in option_boxes.items()}
+                    confidence["expanded_circle_evidence"] = retry
+                    retry_status, retry_candidates, retry_reason = resolve_unpaired_circle(
+                        retry, identified=identified, classifier_rows=q["raw_classifier"], expanded_search=True)
+                    if retry_status != "unknown":
+                        status, candidates, reason = retry_status, retry_candidates, retry_reason
+                        evidence = retry
+                if q.get("focused_ocr"):
+                    confidence["focused_ocr"] = q["focused_ocr"]
+                confidence.update(circle_evidence=evidence, classifier_decision=answer, mark_method=MCQ_CIRCLE_REVISION)
+                answer = {"status": status, "selected_options": candidates if status == "answered" else [],
+                          "canceled_options": [], "ambiguous_options": candidates if status == "ambiguous" else []}
+                reasons = [*q.get("warnings", ()), reason]
+                boxes.extend(region("selection_mark", evidence[label]["bbox_xyxy"], option_label=label)
+                             for label in answer["selected_options"])
+            item = question(page["page_id"], index, key=q["question_id"], text=q.get("text"),
+                            raw=q["raw_classifier"], status=answer["status"], selected=answer["selected_options"],
+                            canceled=answer["canceled_options"], ambiguous=answer["ambiguous_options"], boxes=boxes,
+                            confidence=confidence, reasons=reasons)
+            page["questions"].append(item)
+            page["layout"].extend(boxes)

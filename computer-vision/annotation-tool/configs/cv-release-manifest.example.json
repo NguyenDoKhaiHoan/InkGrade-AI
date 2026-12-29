@@ -1,0 +1,210 @@
+{
+  "schema": "inkgrade.cv.release-manifest.1",
+  "release_id": "inkgrade-cv-20261228-rc1",
+  "models": {
+    "handwritten_detection": {
+      "name": "YOLO11n IAM handwritten line",
+      "version": "IAM-trained inktrain v387811218",
+      "checkpoint_path": "C:/inkgrade-models/handwritten_detection/best.pt",
+      "sha256": "1fc0d00efc965d60522e3da28f6259e53cc05447c041c6d7baed4a233ad28907",
+      "weight_files": [
+        {
+          "path": "C:/inkgrade-models/handwritten_detection/best.pt",
+          "bytes": 5545434,
+          "sha256": "1fc0d00efc965d60522e3da28f6259e53cc05447c041c6d7baed4a233ad28907"
+        }
+      ],
+      "configuration_files": [],
+      "input_resolution": 960,
+      "input_policy": "Ultralytics BGR letterbox",
+      "classes": {
+        "0": "handwritten_line"
+      }
+    },
+    "handwritten_ocr": {
+      "name": "microsoft/trocr-base-handwritten",
+      "version": "eaacaf452b06415df8f10bb6fad3a4c11e609406",
+      "checkpoint_path": "C:/inkgrade-models/handwritten_ocr",
+      "sha256": "25a40cddc7e6120140a3d5b9e3dd3878a92ada7b4f312953ab22edc19c2a5acc",
+      "weight_files": [
+        {
+          "path": "C:/inkgrade-models/handwritten_ocr/model.safetensors",
+          "bytes": 1333384464,
+          "sha256": "25a40cddc7e6120140a3d5b9e3dd3878a92ada7b4f312953ab22edc19c2a5acc"
+        },
+        {
+          "path": "C:/inkgrade-models/handwritten_ocr/pytorch_model.bin",
+          "bytes": 1333508485,
+          "sha256": "d1091e5a98ff3b31cddcaa21423171be74e6d270128896e9edd0f6394e2a9978"
+        }
+      ],
+      "configuration_files": [
+        {
+          "path": "C:/inkgrade-models/handwritten_ocr/config.json",
+          "bytes": 4165,
+          "sha256": "4c779f24e063c437c3dafd5b2e6c9f59f2fa2bd1dbb4ae6a30153bbbbf19e647"
+        },
+        {
+          "path": "C:/inkgrade-models/handwritten_ocr/generation_config.json",
+          "bytes": 190,
+          "sha256": "41149cdcffec4d657f32dfcddd9b208037f01286c9e07945c724908c58ed0193"
+        },
+        {
+          "path": "C:/inkgrade-models/handwritten_ocr/preprocessor_config.json",
+          "bytes": 224,
+          "sha256": "2fcc0da9466ee00be0403b26027373039e032820ebac409e207b32e52e52119d"
+        },
+        {
+          "path": "C:/inkgrade-models/handwritten_ocr/tokenizer_config.json",
+          "bytes": 1118,
+          "sha256": "5a1356884c6ae736a621841535264ba7c5bebd52f169258add2c48fcbb32d50a"
+        },
+        {
+          "path": "C:/inkgrade-models/handwritten_ocr/vocab.json",
+          "bytes": 898822,
+          "sha256": "06b4d46c8e752d410213d9548eb27a54db70fda0319b6271fb8d59dead5e1cab"
+        },
+        {
+          "path": "C:/inkgrade-models/handwritten_ocr/merges.txt",
+          "bytes": 456318,
+          "sha256": "1ce1664773c50f3e0cc8842619a93edc4624525b728b188a9e0be33b7726adc5"
+        },
+        {
+          "path": "C:/inkgrade-models/handwritten_ocr/special_tokens_map.json",
+          "bytes": 772,
+          "sha256": "c611b1f7d416eb001ee4f293d903ea8c88e703463f1d403f1866a0352743fd00"
+        }
+      ],
+      "input_resolution": 384,
+      "input_policy": "TrOCRProcessor resize and normalization from frozen configuration"
+    },
+    "printed_detection": {
+      "name": "PP-OCRv5 mobile detection",
+      "version": "PP-OCRv5_mobile_det",
+      "checkpoint_path": "C:/inkgrade-models/printed_detection",
+      "sha256": "afa1820cb16c1fd0dad589d0f8b389139061c1ef6d68019685fd07be997dda5b",
+      "weight_files": [
+        {
+          "path": "C:/inkgrade-models/printed_detection/inference.pdiparams",
+          "bytes": 4692937,
+          "sha256": "afa1820cb16c1fd0dad589d0f8b389139061c1ef6d68019685fd07be997dda5b"
+        }
+      ],
+      "configuration_files": [
+        {
+          "path": "C:/inkgrade-models/printed_detection/inference.json",
+          "bytes": 229777,
+          "sha256": "05feef1acb00aa4cd7362b15f7f501fc4f99d7b1fa73c1c871e0c7b1504b0f5c"
+        },
+        {
+          "path": "C:/inkgrade-models/printed_detection/inference.yml",
+          "bytes": 903,
+          "sha256": "98069072e1b6b37d727fd9d9f11725faa46d6ea0de012f2ed26caea011c37699"
+        }
+      ],
+      "input_resolution": "dynamic",
+      "classes": {
+        "0": "printed_text"
+      }
+    },
+    "printed_ocr": {
+      "name": "PP-OCRv5 English mobile recognition",
+      "version": "en_PP-OCRv5_mobile_rec",
+      "checkpoint_path": "C:/inkgrade-models/printed_ocr",
+      "sha256": "3ec8a97ed6cefe8568d3e2ee90bb193299b566a7661aa4fd52d224b96b59f66b",
+      "weight_files": [
+        {
+          "path": "C:/inkgrade-models/printed_ocr/inference.pdiparams",
+          "bytes": 7772315,
+          "sha256": "3ec8a97ed6cefe8568d3e2ee90bb193299b566a7661aa4fd52d224b96b59f66b"
+        }
+      ],
+      "configuration_files": [
+        {
+          "path": "C:/inkgrade-models/printed_ocr/inference.json",
+          "bytes": 217712,
+          "sha256": "fd1b6ec722ea841a72d3ba43e527df1d1066d5d7808e0503ee3eec7265188753"
+        },
+        {
+          "path": "C:/inkgrade-models/printed_ocr/inference.yml",
+          "bytes": 3964,
+          "sha256": "27e91d0582f40168aa218303c76e184bc78fa7a5d105aad0cfbad8458b441067"
+        }
+      ],
+      "input_resolution": "dynamic",
+      "vocabulary": "frozen Paddle inference.yml"
+    },
+    "mcq_classifier": {
+      "name": "MobileNetV3-Small",
+      "version": "Experiment C / C-V2",
+      "checkpoint_path": "C:/inkgrade-models/mcq_classifier/best.pt",
+      "sha256": "21fd6c516bbf40cb8ca452dcd826859bbd53b99e6275a78ce73e57226c0ff699",
+      "weight_files": [
+        {
+          "path": "C:/inkgrade-models/mcq_classifier/best.pt",
+          "bytes": 6210985,
+          "sha256": "21fd6c516bbf40cb8ca452dcd826859bbd53b99e6275a78ce73e57226c0ff699"
+        }
+      ],
+      "configuration_files": [],
+      "input_resolution": 128,
+      "classes": {
+        "0": "selected",
+        "1": "unselected",
+        "2": "crossed_out",
+        "3": "ambiguous"
+      },
+      "input_policy": "R0 native XYXY crop; INTER_LINEAR aspect-preserving resize; center padding 248; RGB CHW; x / 127.5 - 1"
+    }
+  },
+  "dependencies": {
+    "torch": "2.16.0+cpu",
+    "torchvision": "0.29.2+cpu",
+    "numpy": "2.3.5",
+    "opencv-python": "4.14.0.94",
+    "ultralytics": "8.4.254",
+    "transformers": "4.57.6",
+    "PaddleOCR": "3.8.0",
+    "paddlepaddle": "3.3.1",
+    "streamlit": "1.69.0",
+    "PyMuPDF": "1.28.2",
+    "jsonschema": "4.26.0",
+    "Pillow": "13.0.0"
+  },
+  "mcq": {
+    "layout": {
+      "pad_y": 0.0,
+      "loose_labels": true,
+      "recover_numbers": true,
+      "ink_split": true,
+      "join_lines": true,
+      "columns": true
+    },
+    "layout_id": "L2",
+    "registration_support_floor": 0.75,
+    "crop_id": "R0",
+    "crop": {
+      "windows": [
+        {
+          "kind": "legacy",
+          "padding": 1.0
+        }
+      ],
+      "aggregation": "mean",
+      "conflict_threshold": null
+    },
+    "resolver": {
+      "decision_confidence": 0.5,
+      "blank_confidence": 0.7,
+      "minimum_margin": 0.03,
+      "allow_cancellation_only_blank": false,
+      "cancellation_policy_reference": null
+    }
+  },
+  "written": {
+    "config_path": "C:/inkgrade-models/exam-inference.yaml",
+    "config_sha256": "ce7ebf30310a10d0ba4d3ae4f366ffea7c75505ab5c9624395e65a6c6febab70",
+    "profile": "mvp",
+    "explicit_template_required": true
+  }
+}

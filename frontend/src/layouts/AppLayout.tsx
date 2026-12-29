@@ -61,6 +61,15 @@ const NAV = [
     ),
   },
   {
+    to: "/recognition",
+    label: "Nhận diện",
+    icon: (
+      <svg {...iconProps}>
+        <path d="M8 4H4v4m12-4h4v4M4 16v4h4m12-4v4h-4M8 9h8m-8 3h8m-8 3h5" />
+      </svg>
+    ),
+  },
+  {
     to: "/results",
     label: "Kết quả",
     icon: (
@@ -97,7 +106,7 @@ function initials(name: string) {
 
 /**
  * Thanh bên: điều hướng, Inky, bộ đề đang chấm và tài khoản. Màu nhạt cùng tông với banner của trang.
- * Trên điện thoại thu thành đầu trang gọn: logo, một hàng 4 tab, còn bộ đề đang chấm và tài khoản
+ * Trên điện thoại thu thành đầu trang gọn: logo, một hàng tab, còn bộ đề đang chấm và tài khoản
  * nằm trong khung mở bằng nút ảnh đại diện.
  */
 function Sidebar({ theme, onUpload }: { theme: PageTheme; onUpload: () => void }) {
@@ -145,7 +154,7 @@ function Sidebar({ theme, onUpload }: { theme: PageTheme; onUpload: () => void }
           </svg>
         </button>
       </div>
-      <nav aria-label="Chính" className="grid grid-cols-4 gap-1 lg:flex lg:flex-col">
+      <nav aria-label="Chính" className="grid grid-cols-5 gap-1 lg:flex lg:flex-col">
         {NAV.map((item) => (
           <NavLink key={item.to} to={item.to} className={navClass(theme)}>
             {item.icon}

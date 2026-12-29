@@ -7,6 +7,7 @@ import { ClassesPage } from "../features/classrooms/ClassesPage";
 import { ExamEditorPage } from "../features/exams/ExamEditorPage";
 import { ExamsPage } from "../features/exams/ExamsPage";
 import { GradingPage } from "../features/grading/GradingPage";
+import { RecognitionPage } from "../features/recognition/RecognitionPage";
 import { ResultsPage } from "../features/results/ResultsPage";
 import { AppLayout } from "../layouts/AppLayout";
 import { CatalogProvider } from "../stores/catalog";
@@ -61,6 +62,7 @@ export function AppRoutes() {
         <Route path="exams/:examId/edit" element={<ExamEditorPage />} />
         <Route path="grading" element={<GradingPage />} />
         <Route path="grading/:submissionId" element={<GradingPage />} />
+        <Route path="recognition" element={<RecognitionPage />} />
         <Route path="results" element={<ResultsPage />} />
         <Route path="*" element={<NotFoundPage />} />
       </Route>

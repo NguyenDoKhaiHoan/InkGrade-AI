@@ -1,0 +1,304 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "InkGrade CV submission result",
+  "type": "object",
+  "properties": {
+    "schema_version": {
+      "const": "1.0"
+    },
+    "submission_id": {
+      "type": "string",
+      "minLength": 1
+    },
+    "exam_id": {
+      "type": ["string", "null"]
+    },
+    "template_version": {
+      "type": ["string", "null"]
+    },
+    "status": {
+      "enum": ["completed", "partial", "failed"]
+    },
+    "content_trust": {
+      "const": "untrusted_text_data"
+    },
+    "coordinate_frame": {
+      "const": "original_pixels_xyxy"
+    },
+    "processing_time_ms": {
+      "type": "number",
+      "minimum": 0
+    },
+    "warnings": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "pages": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/page"
+      },
+      "minItems": 1
+    }
+  },
+  "required": ["schema_version", "submission_id", "exam_id", "template_version", "status", "content_trust", "coordinate_frame", "processing_time_ms", "warnings", "pages"],
+  "additionalProperties": false,
+  "$defs": {
+    "text_source": {
+      "enum": ["original_exam", "printed_ocr", "handwritten_ocr", "human_verified", null]
+    },
+    "box": {
+      "type": "array",
+      "items": {
+        "type": "number",
+        "minimum": 0
+      },
+      "minItems": 4,
+      "maxItems": 4
+    },
+    "page": {
+      "type": "object",
+      "properties": {
+        "page_number": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "image_width": {
+          "type": ["integer", "null"],
+          "minimum": 1
+        },
+        "image_height": {
+          "type": ["integer", "null"],
+          "minimum": 1
+        },
+        "matching_status": {
+          "enum": ["matched", "uncertain", "unmatched", "not_requested"]
+        },
+        "requires_review": {
+          "type": "boolean"
+        },
+        "status": {
+          "enum": ["completed", "partial", "failed"]
+        },
+        "questions": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/question"
+          }
+        },
+        "document_type": {
+          "enum": ["template_based_exam", "free_form_handwritten_answer_sheet",
+                   "mixed_printed_handwritten_document", "printed_document", "unknown_document"]
+        },
+        "free_form_answers": {
+          "type": "array",
+          "items": {"$ref": "#/$defs/free_form_answer"}
+        },
+        "question_number_evidence": {"type": "object", "additionalProperties": {"type": "object"}},
+        "unassigned_handwriting_line_ids": {"type": "array", "uniqueItems": true, "items": {"type": "integer", "minimum": 1}},
+        "lines": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/line"
+          }
+        },
+        "layout_regions": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["bounding_box", "region_role", "question_id"],
+            "properties": {
+              "bounding_box": {
+                "$ref": "#/$defs/box"
+              },
+              "region_role": {
+                "enum": ["unknown", "student_information", "instruction_region", "question_number", "question_region", "answer_region", "crossed_out_text"]
+              },
+              "question_id": {
+                "type": ["string", "null"]
+              }
+            },
+            "additionalProperties": true
+          }
+        },
+        "warnings": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "latency_ms": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "number",
+            "minimum": 0
+          }
+        },
+        "engine_devices": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "object",
+            "properties": {
+              "device": {
+                "type": "string"
+              },
+              "cpu_fallback": {
+                "type": "boolean"
+              }
+            },
+            "required": ["device", "cpu_fallback"],
+            "additionalProperties": false
+          }
+        }
+      },
+      "required": ["page_number", "image_width", "image_height", "matching_status", "requires_review", "status", "questions", "lines", "layout_regions", "warnings", "latency_ms", "engine_devices"],
+      "additionalProperties": false
+    },
+    "free_form_answer": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["anchor_line_id", "detected_question_number", "number_source", "question_id",
+                   "question_text", "recognized_answer", "answer_lines", "bounding_boxes",
+                   "text_type", "ocr_engine", "matching_status", "requires_review", "warnings"],
+      "properties": {
+        "anchor_line_id": {"type": "integer", "minimum": 1},
+        "detected_question_number": {"type": ["string", "null"], "pattern": "^[0-9]{1,3}$"},
+        "number_source": {"enum": ["line_ocr", "prefix_ocr", "operator", "unresolved"]},
+        "question_id": {"type": ["string", "null"]},
+        "question_text": {"type": ["string", "null"]},
+        "question_binding": {"const": "original_question_catalog"},
+        "recognized_answer": {"type": ["string", "null"]},
+        "answer_lines": {
+          "type": "array", "minItems": 1,
+          "items": {"type": "object", "additionalProperties": false, "required": ["line_id", "text"],
+                    "properties": {"line_id": {"type": "integer", "minimum": 1},
+                                   "text": {"type": ["string", "null"]}}}
+        },
+        "bounding_boxes": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/box"}},
+        "text_type": {"enum": ["printed_text", "handwritten_text", "mixed_text", "unknown"]},
+        "ocr_engine": {"enum": ["paddleocr", "trocr", "manual_review", null]},
+        "matching_status": {"const": "not_requested"},
+        "requires_review": {"const": true},
+        "warnings": {"type": "array", "items": {"type": "string"}}
+      }
+    },
+    "line": {
+      "type": "object",
+      "properties": {
+        "line_id": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "question_id": {
+          "type": ["string", "null"]
+        },
+        "bounding_box": {
+          "$ref": "#/$defs/box"
+        },
+        "source": {
+          "enum": ["yolo", "paddle_detection", "template", "template_added_ink"]
+        },
+        "text_source": {"$ref": "#/$defs/text_source"},
+        "region_role": {
+          "enum": ["unknown", "student_information", "instruction_region", "question_number", "question_region", "answer_region", "crossed_out_text"]
+        },
+        "ocr_engine": {"enum": ["paddleocr", "trocr", "manual_review", null]},
+        "raw_ocr": {"type": ["string", "null"]},
+        "normalized_ocr": {"type": ["string", "null"]},
+        "ocr_status": {"enum": ["not_routed", "recognized", "empty_output", "engine_unavailable", "inference_failed"]},
+        "ocr_token_score": {"type": ["number", "null"], "minimum": 0, "maximum": 1},
+        "routing_reasons": {"type": "array", "items": {"type": "string"}},
+        "requires_review": {"type": "boolean"},
+        "text_type": {
+          "enum": ["printed_text", "handwritten_text", "mixed_text", "unknown"]
+        },
+        "recognized_text": {
+          "type": ["string", "null"]
+        },
+        "detection_confidence": {
+          "type": ["number", "null"],
+          "minimum": 0,
+          "maximum": 1
+        },
+        "recognition_confidence": {
+          "type": ["number", "null"],
+          "minimum": 0,
+          "maximum": 1
+        },
+        "warnings": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "required": ["line_id", "question_id", "bounding_box", "source", "text_type", "recognized_text", "detection_confidence", "recognition_confidence", "warnings"],
+      "additionalProperties": false
+    },
+    "question": {
+      "type": "object",
+      "properties": {
+        "question_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "question_text": {
+          "type": ["string", "null"]
+        },
+        "question_text_source": {"$ref": "#/$defs/text_source"},
+        "text_source": {"$ref": "#/$defs/text_source"},
+        "recognized_answer": {
+          "type": ["string", "null"]
+        },
+        "answer_status": {
+          "enum": ["answered", "blank", "unknown"]
+        },
+        "answer_evidence": {"enum": ["unresolved", "mapping_uncertain", "recognized", "blank_candidate", "ocr_failed", "ocr_empty", "ink_without_handwriting_detection", "incomplete_or_conflicting_lines"]},
+        "raw_ocr": {"type": ["string", "null"]},
+        "normalized_ocr": {"type": ["string", "null"]},
+        "text_type": {
+          "enum": ["printed_text", "handwritten_text", "mixed_text", "unknown"]
+        },
+        "bounding_boxes": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/box"
+          }
+        },
+        "line_ids": {
+          "type": "array",
+          "items": {
+            "type": "integer",
+            "minimum": 1
+          }
+        },
+        "detection_confidence": {
+          "type": ["number", "null"],
+          "minimum": 0,
+          "maximum": 1
+        },
+        "recognition_confidence": {
+          "type": ["number", "null"],
+          "minimum": 0,
+          "maximum": 1
+        },
+        "matching_status": {
+          "enum": ["matched", "uncertain", "unmatched", "not_requested"]
+        },
+        "requires_review": {
+          "type": "boolean"
+        },
+        "warnings": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "required": ["question_id", "question_text", "recognized_answer", "answer_status", "text_type", "bounding_boxes", "line_ids", "detection_confidence", "recognition_confidence", "matching_status", "requires_review", "warnings"],
+      "additionalProperties": false
+    }
+  }
+}

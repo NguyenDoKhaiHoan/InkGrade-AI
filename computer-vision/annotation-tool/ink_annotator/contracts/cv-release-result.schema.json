@@ -1,0 +1,75 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:inkgrade:cv:release:1",
+  "type": "object",
+  "required": ["schema_version", "release_id", "document_id", "exam_id", "document_type", "experimental", "content_trust", "submission_sha256", "original_sha256", "pages", "processing_errors", "model_versions", "processing_time_ms", "requires_review", "grading_eligible", "status"],
+  "properties": {
+    "schema_version": {"const": "inkgrade.cv.release.1"},
+    "release_id": {"type": "string", "minLength": 1},
+    "document_id": {"type": "string", "minLength": 1},
+    "exam_id": {"type": "string", "minLength": 1},
+    "document_type": {"enum": ["template_based_multiple_choice", "template_based_written_answers", "free_form_handwritten_answers", "template_free_multiple_choice"]},
+    "experimental": {"type": "boolean"},
+    "content_trust": {"const": "untrusted_text_data"},
+    "submission_sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+    "original_sha256": {"anyOf": [{"type": "null"}, {"type": "string", "pattern": "^[0-9a-f]{64}$"}]},
+    "status": {"enum": ["review_required", "blocked"]},
+    "requires_review": {"const": true},
+    "grading_eligible": {"const": false},
+    "processing_time_ms": {"type": "number", "minimum": 0},
+    "model_versions": {"type": "object", "additionalProperties": {"type": "string"}},
+    "processing_errors": {"$ref": "#/$defs/errors"},
+    "pages": {"type": "array", "items": {"$ref": "#/$defs/page"}}
+  },
+  "$defs": {
+    "region": {
+      "type": "object",
+      "required": ["role", "bbox_xyxy"],
+      "properties": {"role": {"type": "string"}, "bbox_xyxy": {"type": "array", "minItems": 4, "maxItems": 4, "items": {"type": "number"}}}
+    },
+    "errors": {
+      "type": "array", "items": {"type": "object", "required": ["stage", "code"],
+        "properties": {"stage": {"type": "string"}, "code": {"type": "string"}}}
+    },
+    "option_labels": {"type": "array", "uniqueItems": true, "items": {"enum": ["A", "B", "C", "D"]}},
+    "question": {
+      "type": "object",
+      "required": ["candidate_id", "question_id", "question_type", "question_text", "raw_recognized_answer", "raw_prediction", "resolved_prediction", "bounding_boxes", "confidence", "review_reasons", "requires_review", "grading_eligible"],
+      "properties": {
+        "candidate_id": {"type": "string"},
+        "question_id": {"type": ["string", "null"]},
+        "question_type": {"enum": ["multiple_choice", "written"]},
+        "question_text": {"type": ["string", "null"]},
+        "raw_recognized_answer": {"type": ["string", "null"]},
+        "requires_review": {"const": true},
+        "grading_eligible": {"const": false},
+        "confidence": {"type": "object"},
+        "bounding_boxes": {"type": "array", "items": {"$ref": "#/$defs/region"}},
+        "review_reasons": {"type": "array", "items": {"type": "string"}},
+        "resolved_prediction": {"type": "object",
+          "required": ["answer_state", "selected_options", "canceled_options", "ambiguous_options"],
+          "properties": {"answer_state": {"enum": ["answered", "blank", "unknown", "ambiguous", "multiple_selected"]},
+                         "selected_options": {"$ref": "#/$defs/option_labels"},
+                         "canceled_options": {"$ref": "#/$defs/option_labels"},
+                         "ambiguous_options": {"$ref": "#/$defs/option_labels"}}}
+      }
+    },
+    "page": {
+      "type": "object",
+      "required": ["page_id", "page_number", "image_width", "image_height", "layout", "ocr_lines", "questions", "processing_errors", "processing_time_ms", "review_reasons", "requires_review"],
+      "properties": {"page_id": {"type": "string"}, "page_number": {"type": "integer", "minimum": 1},
+                     "source_document": {"type": "object", "required": ["file_index", "filename", "page_number"],
+                       "properties": {"file_index": {"type": "integer", "minimum": 1},
+                                      "filename": {"type": "string"},
+                                      "page_number": {"type": "integer", "minimum": 1}}},
+                     "image_width": {"type": "integer", "minimum": 1}, "image_height": {"type": "integer", "minimum": 1},
+                     "layout": {"type": "array", "items": {"$ref": "#/$defs/region"}},
+                     "ocr_lines": {"type": "array", "items": {"$ref": "#/$defs/region"}},
+                     "questions": {"type": "array", "items": {"$ref": "#/$defs/question"}},
+                     "processing_errors": {"$ref": "#/$defs/errors"},
+                     "processing_time_ms": {"type": "number", "minimum": 0},
+                     "review_reasons": {"type": "array", "items": {"type": "string"}},
+                     "requires_review": {"const": true}}
+    }
+  }
+}
