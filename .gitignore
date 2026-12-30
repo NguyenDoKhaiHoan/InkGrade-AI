@@ -3,6 +3,9 @@
 .env.*
 !.env.example
 .venv/
+.venv-cv/
+backend/*.db
+backend/*.db-*
 venv/
 *.pem
 *.key
