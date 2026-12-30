@@ -159,6 +159,7 @@ export type StudentMatch = {
 };
 
 export type Submission = {
+  manualEntry?: boolean;
   id: string;
   examId: string;
   /** null khi AI chưa ghép được bài với học viên nào. Giáo viên chọn ở màn chấm. */

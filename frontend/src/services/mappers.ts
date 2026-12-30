@@ -242,6 +242,7 @@ export function toSubmission(dto: SubmissionDto, exam?: Exam): Submission {
       ];
 
   const submission: Submission = {
+    manualEntry: dto.recognition?.manual_entry,
     id: dto.id,
     examId: dto.exam_id,
     studentId: dto.student_id ?? null,
