@@ -13,8 +13,9 @@ type Candidate = {
   raw_recognized_answer: string | null;
   raw_prediction?: {
     detected_question_number?: string | null;
-    kind?: "ruled_writing_task" | "true_false_mark";
+    kind?: "ruled_writing_task" | "true_false_mark" | "inline_fill";
     value?: boolean | null;
+    section?: number;
     answer_lines?: { line_number: number; text: string | null; needs_review?: boolean }[];
   } | unknown[] | null;
   resolved_prediction: { answer_state: string; selected_options: string[]; canceled_options: string[]; ambiguous_options: string[] };
@@ -74,6 +75,7 @@ const WARNINGS: Record<string, string> = {
   auto_written_fallback: "Đã chuyển sang đọc chữ và số câu trên trang này.",
   writing_lines_need_review: "Đối chiếu các dòng được đánh dấu với ảnh bài làm.",
   true_false_mark_review: "Đối chiếu dấu học sinh đã đánh với ảnh bài làm.",
+  inline_fill_needs_review: "Đối chiếu chữ trong ô với ảnh bài làm.",
   worksheet_writing_needs_review: "Cần kiểm tra phần viết bên dưới các câu Đúng/Sai.",
 };
 const DOCUMENTS = ".pdf,.png,.jpg,.jpeg";
@@ -185,10 +187,15 @@ function Results({ result, previews }: RecognitionResponse) {
         const lines = page.ocr_lines.flatMap(({ text }) => text ? [text] : []);
         const writingTasks = page.questions.filter(({ raw_prediction: raw }) =>
           raw && !Array.isArray(raw) && raw.kind === "ruled_writing_task");
-        const questionCount = page.questions.length - writingTasks.length;
+        const fillCount = page.questions.filter(({ raw_prediction: raw }) =>
+          raw && !Array.isArray(raw) && raw.kind === "inline_fill").length;
+        const markCount = page.questions.filter(({ raw_prediction: raw }) =>
+          raw && !Array.isArray(raw) && raw.kind === "true_false_mark").length;
+        const questionCount = page.questions.length - writingTasks.length - fillCount - markCount;
         const reasons = page.review_reasons.filter((reason) =>
           reason !== "registration_failed" || !page.review_reasons.includes("auto_reference_fallback"));
-        const summary = [questionCount && `${questionCount} câu nhận diện`, writingTasks.length && "Bài viết"]
+        const summary = [questionCount && `${questionCount} câu nhận diện`, markCount && `${markCount} câu Đúng/Sai`,
+          fillCount && `${fillCount} ô điền từ`, writingTasks.length && "Bài viết"]
           .filter(Boolean).join(" · ") || (lines.length ? `${lines.length} dòng OCR` : "Chưa đọc được nội dung");
         return (
           <details key={page.page_id} open={page.page_number === 1} className="rounded-3xl border border-line bg-white p-5">
@@ -208,10 +215,12 @@ function Results({ result, previews }: RecognitionResponse) {
                   const detected = raw && !Array.isArray(raw) ? raw.detected_question_number : null;
                   const writingLines = raw && !Array.isArray(raw) && raw.kind === "ruled_writing_task" ? raw.answer_lines : null;
                   const isTrueFalse = raw && !Array.isArray(raw) && raw.kind === "true_false_mark";
+                  const fillSection = raw && !Array.isArray(raw) && raw.kind === "inline_fill" ? raw.section : null;
                   const studentMark = isTrueFalse && typeof raw.value === "boolean"
                     ? (raw.value ? "Học sinh đánh dấu Đúng (✓)" : "Học sinh đánh dấu Sai (×)")
                     : null;
-                  const label = writingLines ? "Bản chép bài viết" : question.question_id ? `Câu ${question.question_id}`
+                  const label = fillSection ? `Điền từ · Nhóm ${fillSection} · Ô ${detected}` : writingLines ? "Bản chép bài viết"
+                    : question.question_id ? `Câu ${question.question_id}`
                     : detected ? `Câu ${detected} · ${isTrueFalse ? "Đúng/Sai" : "cần đối chiếu"}` : "Chưa khớp số câu";
                   return (
                     <article key={question.candidate_id} className="rounded-xl border border-line p-3 [overflow-wrap:anywhere]">

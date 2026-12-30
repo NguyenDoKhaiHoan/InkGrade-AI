@@ -24,6 +24,7 @@ from .layout_parser_v2 import LayoutConfig, line_record
 from .mcq_focused_ocr import retry_missing_labels
 from .mixed_worksheet import read_marks, statement_run, statement_window, writing_rows
 from .multiple_choice import pdf_lines
+from .numbered_worksheet import inline_groups, number_labels, picture_marks, picture_numbers, read_numbers
 from .ocr_pipeline import load_image
 from .question_numbers import original_question_catalog
 from .recognition import crop
@@ -517,6 +518,8 @@ class ReleaseService:
                     return
                 if self._mixed_worksheet(page, image, lines, prompt_source):
                     return
+                if self._numbered_worksheet(page, image):
+                    return
             except FAILURES:
                 logger.exception("Worksheet inference failed on page %s", page["page_number"])
         item = PageInput(staged.path, page["page_number"], question_catalog=catalog)
@@ -549,16 +552,9 @@ class ReleaseService:
         evidence = read_marks(image, rows, left)
         if sum(answer is not None for _, answer, _ in evidence) < 2:
             return False
-        for index, (row, answer, mark) in enumerate(evidence, 1):
-            show_mark = "✓" if answer == "true" else "×" if answer == "false" else None
-            boxes = [region("selection_mark", list(mark))] if mark else []
+        for row, answer, mark in evidence:
             page["layout"].append(region("question_region", list(row.box)))
-            page["questions"].append(question(page["page_id"], index, key=None, text=row.text,
-                raw_text=show_mark, raw={"kind": "true_false_mark", "detected_question_number": str(row.number),
-                                         "value": answer == "true" if answer is not None else None},
-                status="answered" if answer else "unknown", boxes=boxes,
-                reasons=["true_false_mark_review"], numbered=False))
-            page["questions"][-1]["question_type"] = "true_false"
+            self._append_true_false(page, row.number, row.text, answer, mark)
         try:
             handwritten = writing_rows(image, rows[-1], round(left), right)
             if handwritten:
@@ -570,6 +566,68 @@ class ReleaseService:
         except FAILURES:
             logger.exception("Mixed worksheet writing inference failed on page %s", page["page_number"])
             page["review_reasons"].append("worksheet_writing_needs_review")
+        return True
+
+    @staticmethod
+    def _append_true_false(page, number, text, answer, mark):
+        symbol = "✓" if answer == "true" else "×" if answer == "false" else None
+        boxes = [region("selection_mark", list(mark))] if mark else []
+        prediction = {"kind": "true_false_mark", "detected_question_number": str(number),
+                      "value": answer == "true" if answer is not None else None}
+        item = question(page["page_id"], len(page["questions"])+1, key=None, text=text,
+                        raw_text=symbol, raw=prediction, status="answered" if answer else "unknown",
+                        boxes=boxes, reasons=["true_false_mark_review"], numbered=False)
+        item["question_type"] = "true_false"
+        page["questions"].append(item)
+
+    def _numbered_worksheet(self, page, image):
+        gray, scale, candidates = number_labels(image)
+        if len(candidates) < 3:
+            return False
+        paddle = self.exam.pipeline.paddle_recognizer
+        if paddle is None:
+            return False
+        numbers = self.focused_ocr([label.crop for label in candidates])
+        labels = read_numbers(candidates, numbers)
+        groups = inline_groups(gray, labels)
+        marks = picture_marks(gray, picture_numbers(labels, gray.shape[1]))
+        if not groups and not marks:
+            return False
+        height, width = image.shape[:2]
+
+        def source_box(box):
+            return [max(0., box[0]/scale), max(0., box[1]/scale),
+                    min(width, box[2]/scale), min(height, box[3]/scale)]
+
+        for number, answer, mark in marks:
+            self._append_true_false(page, number, None, answer, source_box(mark))
+        filled = [(box, pixels) for group in groups for _, box, pixels, has_ink in group if has_ink]
+        readings = []
+        reread = set()
+        if filled:
+            with self.exam.inference_lock:
+                readings = paddle.recognize_scored_crops([pixels for _, pixels in filled])
+                weak = [index for index, (text, score) in enumerate(readings)
+                        if not text.strip() or score is None or score < .80]
+                if weak:
+                    native = [crop(image, tuple(round(value) for value in source_box(filled[index][0])))
+                              for index in weak]
+                    for index, (text, score) in zip(weak, paddle.recognize_scored_crops(native), strict=True):
+                        if score is not None and score >= .90 and any(value.isalnum() for value in text):
+                            readings[index] = (text, score)
+                            reread.add(index)
+        predictions = iter(enumerate(readings))
+        for section, group in enumerate(groups, 1):
+            for number, box, _, has_ink in group:
+                index, (raw, score) = next(predictions, (-1, ("", None))) if has_ink else (-1, ("", None))
+                text = raw.strip() if score is not None and isfinite(score) and score >= .66 else ""
+                page["questions"].append(question(page["page_id"], len(page["questions"])+1, key=None, text=None,
+                    raw_text=text or None, raw={"kind": "inline_fill", "section": section,
+                                               "detected_question_number": str(number)},
+                    status="answered" if text else "unknown", boxes=[region("answer_region", source_box(box))],
+                    confidence={"recognition": score},
+                    reasons=["inline_fill_needs_review"] if not text or score < .92 or index in reread else [],
+                    numbered=False))
         return True
 
     def _ruled_writing(self, page, image, prompt, prompt_source):

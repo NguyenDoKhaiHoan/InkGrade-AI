@@ -398,3 +398,46 @@ def test_mixed_worksheet_reads_marks_and_handwriting_as_distinct_candidates(tmp_
     assert len(page["ocr_lines"]) == 6
     result.update(pages=[page], processing_time_ms=0, status="review_required")
     cv.verify_result(result)
+
+
+def test_numbered_guide_slots_restart_numbering_for_each_group(tmp_path, monkeypatch):
+    cv = pytest.importorskip("ink_annotator.cv_release")
+    from contextlib import nullcontext
+    from types import SimpleNamespace
+
+    import cv2
+    import numpy as np
+
+    image = np.full((1420, 1368, 3), 248, dtype=np.uint8)
+    positions = [(410, 315), (475, 425), (458, 535), (510, 645),
+                 (640, 850), (499, 960), (474, 1070), (282, 1250)]
+    expected = ["a", "have", "is", "much", "camera", "clock", "storybook", "Uncle Booky"]
+    for index, ((x, y), word) in enumerate(zip(positions, expected, strict=True)):
+        cv2.putText(image, str(index % 4+1), (x, y), cv2.FONT_HERSHEY_SIMPLEX, 1, (155, 76, 20), 3)
+        start = x+55
+        for level in range(4):
+            base = y-39+21*level
+            cv2.line(image, (start, base), (start+177, base), (50, 50, 50), 1)
+        cv2.putText(image, word, (start+15, y+3), cv2.FONT_HERSHEY_SIMPLEX, .72, (25, 25, 25), 2)
+        cv2.putText(image, "(printed / choice)", (start+182, y), cv2.FONT_HERSHEY_SIMPLEX, .75, (20, 20, 20), 2)
+
+    def read_words(crops):
+        assert len(crops) == len(expected)
+        assert all(crop.shape[1] < 195 for crop in crops)
+        return [(word, .97) for word in expected]
+
+    paddle = SimpleNamespace(recognize_scored_crops=read_words)
+    exam = SimpleNamespace(inference_lock=nullcontext(), pipeline=SimpleNamespace(paddle_recognizer=paddle))
+    manifest = {"release_id": "test-rc", "models": {}, "mcq": {"layout": {}, "resolver": {}}}
+    service = cv.ReleaseService(manifest, tmp_path, exam_service=exam)
+    monkeypatch.setattr(service, "focused_ocr", lambda crops: ["1", "2", "3", "4"]*2)
+    doc = cv.InputDocument("inline.png", b"scan")
+    result = cv.release_envelope(cv.ReleaseRequest("inline", cv.FREE_FORM, doc), manifest)
+    page = cv.page_envelope(result["document_id"], 1, 1368, 1420)
+    assert service._numbered_worksheet(page, image)
+    assert [q["raw_recognized_answer"] for q in page["questions"]] == expected
+    assert [(q["raw_prediction"]["section"], q["raw_prediction"]["detected_question_number"])
+            for q in page["questions"]] == [(section, str(number)) for section in (1, 2) for number in range(1, 5)]
+    assert all(q["requires_review"] and not q["grading_eligible"] for q in page["questions"])
+    result.update(pages=[page], processing_time_ms=0, status="review_required")
+    cv.verify_result(result)

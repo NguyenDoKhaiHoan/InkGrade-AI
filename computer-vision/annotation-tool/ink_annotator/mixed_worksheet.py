@@ -64,7 +64,7 @@ def _ink_strength(image, radius):
     return color, dark
 
 
-def _mark_profile(mask):
+def mark_shape(mask):
     ys, xs = np.nonzero(mask)
     if len(xs) < 16 or np.ptp(ys) < 9 or np.ptp(xs) < 5:
         return None
@@ -96,7 +96,7 @@ def read_marks(image, rows, left):
         keep &= (stats[:, 1] > 0) | (stats[:, 3] >= .30*spacing)
         keep[0] = False
         pixels = keep[labels]
-        shaped = _mark_profile(pixels)
+        shaped = mark_shape(pixels)
         glyph = ("true" if row.mark in TICKS else "false") if row.mark else None
         answer = None if shaped and glyph and shaped != glyph else glyph or shaped
         ys, xs = np.nonzero(pixels)
