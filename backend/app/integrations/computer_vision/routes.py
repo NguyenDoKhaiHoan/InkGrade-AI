@@ -9,7 +9,7 @@ from threading import Lock
 from uuid import uuid4
 
 from fastapi import APIRouter, HTTPException, Request, Response
-from pydantic import BaseModel, ConfigDict, Field, ValidationError
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
 from python_multipart.exceptions import MultipartParseError
 from starlette.concurrency import run_in_threadpool
 from starlette.datastructures import UploadFile
@@ -46,6 +46,20 @@ class ExamSnapshot(BaseModel):
     id: str = Field(min_length=1, max_length=120)
     title: str = Field(min_length=1)
     questions: list[ExamQuestion] = Field(min_length=1, max_length=999)
+
+
+class WritingArea(BaseModel):
+    model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
+    left: float = Field(ge=0, le=1)
+    top: float = Field(ge=0, le=1)
+    right: float = Field(ge=0, le=1)
+    bottom: float = Field(ge=0, le=1)
+
+    @model_validator(mode="after")
+    def check_area(self):
+        if self.right-self.left < .006 or self.bottom-self.top < .005:
+            raise ValueError("Vùng cần đọc quá nhỏ.")
+        return self
 
 
 async def bounded_upload(request):
@@ -182,14 +196,16 @@ async def release_request_with_template(form, files):
 
 def recognize(service, request, *, progress=None):
     import cv2
+    from ink_annotator.demo_workflow import image_from_bytes
     from ink_annotator.release_demo_support import overlay
 
     run = service.run(request, on_progress=progress) if progress is not None else service.run(request)
     result = run["result"]
-    previews = []
+    previews, sources = [], {}
     for page in result["pages"]:
         number = page["page_number"]
-        image = overlay(run["previews"][number]["submission"], page)
+        payload = run["previews"][number]["submission"]
+        image = overlay(payload, page)
         height, width = image.shape[:2]
         scale = min(1, 1200 / max(width, height))
         if scale < 1:
@@ -198,7 +214,18 @@ def recognize(service, request, *, progress=None):
         ok, image = cv2.imencode(".jpg", cv2.cvtColor(image, cv2.COLOR_RGB2BGR), [cv2.IMWRITE_JPEG_QUALITY, 82])
         if ok:
             previews.append({"page_number": number, "jpeg_base64": b64encode(image).decode("ascii")})
-    return {"result": result, "previews": previews}
+        if progress is not None:
+            clean = image_from_bytes(payload)
+            factor = min(1., 2300/max(clean.shape[:2]))
+            if factor < 1.:
+                clean = cv2.resize(clean, None, fx=factor, fy=factor, interpolation=cv2.INTER_AREA)
+            encoded, data = cv2.imencode(".jpg", clean, [cv2.IMWRITE_JPEG_QUALITY, 93])
+            if encoded:
+                sources[number] = data.tobytes()
+    output = {"result": result, "previews": previews}
+    if sources:
+        output["_writing_sources"] = sources
+    return output
 
 
 def recognition_manifest(request):
@@ -267,3 +294,35 @@ async def start_recognition_job(request: Request, response: Response):
 def recognition_job(job_id: str, response: Response):
     response.headers["Cache-Control"] = "no-store"
     return jobs.get(job_id)
+
+
+@router.get("/jobs/{job_id}/pages/{page_number}/source")
+def writing_source(job_id: str, page_number: int):
+    _, image = jobs.writing_page(job_id, page_number)
+    return Response(image, media_type="image/jpeg", headers={"Cache-Control": "no-store"})
+
+
+@router.post("/jobs/{job_id}/pages/{page_number}/writing-region")
+def reread_writing(job_id: str, page_number: int, area: WritingArea, response: Response):
+    from ink_annotator.demo_workflow import image_from_bytes
+
+    page, source = jobs.writing_page(job_id, page_number)
+    manifest = os.environ.get("INKGRADE_CV_MANIFEST")
+    if not manifest:
+        raise HTTPException(503, "Backend chưa cấu hình OCR.")
+    if not worker.acquire(blocking=False):
+        raise HTTPException(429, "OCR đang xử lý bài khác. Vui lòng thử lại.")
+    try:
+        service = configured_service(manifest)
+        bounds = tuple(round(value, 5) for value in (area.left, area.top, area.right, area.bottom))
+        try:
+            candidate = service.selected_writing(page, image_from_bytes(source), bounds)
+        except ValueError:
+            logger.exception("Selected writing OCR could not process the chosen area")
+            raise HTTPException(422, "Không đọc được vùng đã chọn. Hãy khoanh riêng phần trả lời của một câu.") from None
+        if candidate is None:
+            raise HTTPException(422, "Chưa đọc được chữ trong vùng này. Hãy điều chỉnh vùng khoanh.")
+        response.headers["Cache-Control"] = "no-store"
+        return {"candidate": jobs.add_writing_answer(job_id, page_number, candidate)}
+    finally:
+        worker.release()

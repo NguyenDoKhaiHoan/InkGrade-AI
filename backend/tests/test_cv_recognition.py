@@ -184,6 +184,72 @@ def test_ocr_job_upload_returns_before_processing_and_can_be_polled(monkeypatch)
         assert result["result"]["status"] == "review_required"
 
 
+def test_selected_writing_from_job_can_be_scored_after_review(monkeypatch):
+    cv = pytest.importorskip("ink_annotator.cv_release")
+    import cv2
+    import numpy as np
+    from types import SimpleNamespace
+
+    image = np.full((80, 220, 3), 255, dtype=np.uint8)
+    cv2.putText(image, "washes face", (12, 51), cv2.FONT_HERSHEY_SIMPLEX, .85, (30, 30, 30), 2)
+    encoded, source = cv2.imencode(".jpg", image)
+    assert encoded
+    monkeypatch.setenv("INKGRADE_CV_MANIFEST", "test.json")
+    page = cv.page_envelope("test-job", 1, 220, 80)
+
+    def read(_, scanned, bounds):
+        assert scanned.shape == image.shape
+        assert bounds == (.05, .20, .90, .85)
+        candidate = cv.question(page["page_id"], 1, key=None, text=None)
+        candidate["raw_prediction"] = {"selected_area": list(bounds)}
+        candidate["raw_recognized_answer"] = "washes face"
+        return candidate
+
+    monkeypatch.setattr(routes, "configured_service", lambda _: SimpleNamespace(selected_writing=read))
+    job_id = routes.jobs.add(lambda progress: {"result": {"status": "blocked", "pages": [page]},
+                                               "previews": [], "_writing_sources": {1: source.tobytes()}})
+    with TestClient(app) as client:
+        url = f"/api/cv/jobs/{job_id}"
+        deadline = monotonic() + 3
+        while (job := client.get(url).json())["status"] != "completed" and monotonic() < deadline:
+            sleep(.02)
+        assert "_writing_sources" not in job
+        response = client.get(f"{url}/pages/1/source")
+        assert response.headers["cache-control"] == "no-store"
+        assert response.content == source.tobytes()
+        endpoint = f"{url}/pages/1/writing-region"
+        area = {"left": .05, "top": .20, "right": .90, "bottom": .85}
+        assert client.post(endpoint, json={**area, "right": .03}).status_code == 422
+        answer = client.post(endpoint, json=area).json()["candidate"]
+        assert client.post(endpoint, json=area).json()["candidate"] == answer
+        result = client.get(url).json()["result"]
+        assert result["status"] == "review_required"
+        assert result["pages"][0]["questions"] == [answer]
+        item = {"id": "q1", "label": "Câu 1", "kind": "fill_blank", "reviewed": True,
+                "candidate_id": answer["candidate_id"], "references": ["washes face"], "max_points": 1}
+        graded = client.post("/api/grading/drafts", json={"recognition_job_id": job_id, "items": [item]})
+        assert graded.status_code == 200
+        assert graded.json()["rows"][0]["suggested_points"] == 1
+
+
+def test_unruled_writing_selection_preserves_a_short_crop_and_separates_long_answers():
+    pytest.importorskip("ink_annotator.cv_release")
+    import cv2
+    import numpy as np
+    from ink_annotator.selected_writing import area_rows
+
+    image = np.full((204, 420, 3), 250, dtype=np.uint8)
+    assert not area_rows(image)
+    for number, baseline in enumerate((45, 111, 177), 1):
+        cv2.putText(image, f"Line {number} of an answer", (25, baseline), cv2.FONT_HERSHEY_SIMPLEX,
+                    1, (120, 50, 32), 2, cv2.LINE_AA)
+    short = image[:62]
+    assert area_rows(short)[0][1] is short
+    rows = area_rows(image)
+    assert len(rows) == 3
+    assert all(left[0][3] < right[0][1] for left, right in zip(rows, rows[1:]))
+
+
 def test_automatic_registration_failure_recognizes_the_submission_directly(tmp_path, monkeypatch):
     cv = pytest.importorskip("ink_annotator.cv_release")
     import pymupdf
@@ -241,10 +307,11 @@ def test_automatic_batch_keeps_a_readable_page_after_rejecting_a_bad_file(tmp_pa
     assert progress == [(0, 1), (1, 1)]
 
 
-@pytest.mark.parametrize("writing_model, clipped_prompt", [
-    ("release", False), ("dedicated", False), ("unavailable", False), ("dedicated", True),
+@pytest.mark.parametrize("writing_model, prompt_case", [
+    ("release", "full"), ("dedicated", "full"), ("unavailable", "full"),
+    ("dedicated", "clipped"), ("dedicated", "heading"), ("dedicated", "general"),
 ])
-def test_ruled_paragraph_stays_one_answer_and_marks_uncertain_rows(tmp_path, writing_model, clipped_prompt, monkeypatch):
+def test_ruled_paragraph_stays_one_answer_and_marks_uncertain_rows(tmp_path, writing_model, prompt_case, monkeypatch):
     cv = pytest.importorskip("ink_annotator.cv_release")
     import cv2
     import numpy as np
@@ -274,7 +341,7 @@ def test_ruled_paragraph_stays_one_answer_and_marks_uncertain_rows(tmp_path, wri
     clipped = TextLine((100.3, 132.7, 679.8, 163.1), "Wri pagrap about yor schol")
 
     def recognize(images):
-        if clipped_prompt and len(images) == 2:
+        if prompt_case == "clipped" and len(images) == 2:
             assert images[0].shape[:2] == (30, 580)
             assert images[1].shape[:2] == (36, 590)
             return [(clipped.text, .99), (prompt.text, .92)]
@@ -297,12 +364,26 @@ def test_ruled_paragraph_stays_one_answer_and_marks_uncertain_rows(tmp_path, wri
     source = cv.InputDocument("synthetic.png", b"scan")
     result = cv.release_envelope(cv.ReleaseRequest("writing", cv.FREE_FORM, source), manifest)
     page = cv.page_envelope(result["document_id"], 1, 850, 980)
-    if clipped_prompt:
-        monkeypatch.setattr(service, "_observe_layout", lambda *a, **k: ([clipped], "paddleocr", {"questions": []}))
+    if prompt_case != "full":
+        layout_lines = {"clipped": [clipped], "heading": [heading], "general": []}[prompt_case]
+        monkeypatch.setattr(service, "_observe_layout", lambda *a, **k: (layout_lines, "paddleocr", {"questions": []}))
+        if prompt_case == "heading":
+            def find_prompt(band):
+                assert band.shape[:2] == (76, 783)
+                return [TextLine((33, 8, 613, 38), prompt.text)], "paddleocr"
+
+            monkeypatch.setattr(service, "raster_ocr", find_prompt)
+        if prompt_case == "general":
+            def general_ocr(page, *args, **kwargs):
+                page["ocr_lines"] = [cv.region("unknown", list(prompt.box), text=prompt.text, engine="trocr")]
+                page["review_reasons"].append("no_reliable_question_number_anchor")
+
+            monkeypatch.setattr(service, "_written", general_ocr)
         staged = SimpleNamespace(path=tmp_path / "synthetic.png", number=1)
         service._automatic_page(cv.ReleaseRequest("writing", cv.AUTO, source), page, image, staged, source,
                                 result["document_id"], None, None, None, trace_root=None, traces={})
         assert page["ocr_lines"][0]["text"] == prompt.text
+        assert not page["review_reasons"]
     else:
         assert service._ruled_writing(page, image, prompt, "paddleocr")
     result.update(pages=[page], processing_time_ms=0, status="review_required")

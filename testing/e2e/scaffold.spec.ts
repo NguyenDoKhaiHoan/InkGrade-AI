@@ -115,3 +115,68 @@ for (const withOriginal of [false, true]) {
     }
   });
 }
+
+test("khoanh vùng chữ rồi duyệt điểm tự luận theo từng tiêu chí", async ({ page }) => {
+  const answer = {
+    candidate_id: "paper:p1:writing-test",
+    question_id: null,
+    question_text: null,
+    raw_prediction: { kind: "ruled_writing_task", selected_area: [.2, .3, .8, .6],
+      answer_lines: [{ line_number: 1, text: "Social media helps us stay in touch.", needs_review: true }] },
+    raw_recognized_answer: "Social media helps us stay in touch.",
+    resolved_prediction: { answer_state: "answered", selected_options: [], canceled_options: [], ambiguous_options: [] },
+    review_reasons: [],
+  };
+  await page.route("**/api/cv/jobs", (route) => route.fulfill({ status: 202, json: { job_id: "paper" } }));
+  await page.route("**/api/cv/jobs/paper", (route) => route.fulfill({ json: {
+    status: "completed", result: { document_id: "paper", status: "blocked", processing_errors: [], pages: [{
+      page_id: "paper:p1", page_number: 1, ocr_lines: [], questions: [], processing_errors: [], review_reasons: [],
+    }] }, previews: [{ page_number: 1, jpeg_base64: "" }],
+  } }));
+  await page.route("**/pages/1/source", (route) => route.fulfill({ contentType: "image/svg+xml",
+    body: '<svg xmlns="http://www.w3.org/2000/svg" width="480" height="210"><rect width="480" height="210" fill="white"/></svg>' }));
+  await page.route("**/pages/1/writing-region", async (route) => {
+    const area = route.request().postDataJSON();
+    expect(area.left).toBeCloseTo(.2, 1);
+    expect(area.bottom).toBeCloseTo(.6, 1);
+    expect(area.right).toBeCloseTo(.8, 1);
+    await route.fulfill({ json: { candidate: answer } });
+  });
+  await page.route("**/api/grading/drafts", async (route) => {
+    const [item] = route.request().postDataJSON().items;
+    expect(item).toMatchObject({ kind: "written", candidate_id: answer.candidate_id, reviewed: true, max_points: 2,
+      rubric: { criteria: [{ description: "Nội dung", max_points: 1 }, { description: "Diễn đạt", max_points: 1 }] } });
+    await route.fulfill({ json: { suggested_points: 0, scored_max_points: 0, max_points: 2, review_count: 1,
+      rows: [{ id: item.id, label: item.label, reason: "teacher_grading_required", max_points: 2, suggested_points: null,
+        criterion_scores: [] }] } });
+  });
+  await page.goto("/");
+  await page.getByRole("button", { name: "Dùng tài khoản thử" }).click();
+  await page.getByRole("button", { name: "Đăng nhập", exact: true }).click();
+  await page.getByRole("link", { name: "Nhận diện", exact: true }).click();
+  await page.getByLabel("Tệp bài làm").setInputFiles({ name: "paper.png", mimeType: "image/png", buffer: Buffer.from("scan") });
+  await page.getByRole("button", { name: "Nhận diện", exact: true }).click();
+  await page.getByRole("button", { name: "Khoanh vùng tự luận" }).click();
+  const canvas = page.getByRole("group", { name: /Vùng chọn/ });
+  await canvas.scrollIntoViewIfNeeded();
+  const box = (await canvas.boundingBox())!;
+  await page.mouse.move(box.x+box.width*.2, box.y+box.height*.3);
+  await page.mouse.down();
+  await page.mouse.move(box.x+box.width*.8, box.y+box.height*.6);
+  await page.mouse.up();
+  await page.getByRole("button", { name: "Đọc vùng chữ" }).click();
+  await expect(page.getByRole("heading", { name: "Bản chép vùng tự luận" })).toBeVisible();
+  await expect(page.getByLabel("Bài làm đã đọc")).toHaveValue(answer.raw_recognized_answer);
+  await page.getByRole("button", { name: "Thêm tiêu chí chấm" }).click();
+  await page.getByLabel("Tiêu chí 1", { exact: true }).fill("Nội dung");
+  await page.getByRole("button", { name: "Thêm tiêu chí chấm" }).click();
+  await page.getByLabel("Tiêu chí 2", { exact: true }).fill("Diễn đạt");
+  await page.getByRole("checkbox", { name: "Đã đối chiếu bài làm" }).check();
+  await page.getByRole("button", { name: "Chấm nháp" }).click();
+  const confirm = page.getByRole("button", { name: "Xác nhận điểm" });
+  await expect(confirm).toBeDisabled();
+  await page.getByRole("spinbutton", { name: /^Điểm Nội dung/ }).fill("0.75");
+  await page.getByRole("spinbutton", { name: /^Điểm Diễn đạt/ }).fill("0.5");
+  await confirm.click();
+  await expect(page.getByText("Điểm đã xác nhận 1,25/2")).toBeVisible();
+});

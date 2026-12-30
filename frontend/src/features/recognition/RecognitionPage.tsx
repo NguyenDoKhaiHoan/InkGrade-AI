@@ -5,9 +5,10 @@ import { API_BASE_URL } from "../../config";
 import { PAGE_CONTAINER } from "../../layouts/pageTheme";
 import { formatBytes } from "../../utils/format";
 import { DraftGradingPanel, type AnswerRegion } from "./DraftGradingPanel";
+import { WritingAreaPicker } from "./WritingAreaPicker";
 
 type ProcessingError = { stage: string; code: string };
-type Candidate = {
+export type Candidate = {
   candidate_id: string;
   question_id: string | null;
   question_type?: "multiple_choice" | "true_false" | "written";
@@ -18,6 +19,7 @@ type Candidate = {
     kind?: "ruled_writing_task" | "true_false_mark" | "inline_fill";
     value?: boolean | null;
     section?: number;
+    selected_area?: number[];
     answer_lines?: { line_number: number; text: string | null; needs_review?: boolean }[];
   } | unknown[] | null;
   resolved_prediction: { answer_state: string; selected_options: string[]; canceled_options: string[]; ambiguous_options: string[] };
@@ -76,6 +78,7 @@ const WARNINGS: Record<string, string> = {
   auto_reference_fallback: "Trang này được nhận diện trực tiếp vì chưa căn được với đề gốc.",
   auto_written_fallback: "Đã chuyển sang đọc chữ và số câu trên trang này.",
   writing_lines_need_review: "Đối chiếu các dòng được đánh dấu với ảnh bài làm.",
+  selected_writing_needs_review: "Kiểm tra bản chép của vùng tự luận vừa khoanh trước khi chấm.",
   true_false_mark_review: "Đối chiếu dấu học sinh đã đánh với ảnh bài làm.",
   inline_fill_needs_review: "Đối chiếu chữ trong ô với ảnh bài làm.",
   worksheet_writing_needs_review: "Cần kiểm tra phần viết bên dưới các câu Đúng/Sai.",
@@ -178,7 +181,7 @@ function gradingRegions(result: RecognitionResult): AnswerRegion[] {
       const number = raw?.detected_question_number;
       const kind = raw?.kind === "true_false_mark" || candidate.question_type === "true_false" ? "true_false"
         : raw?.kind === "inline_fill" ? "fill_blank" : candidate.question_type === "multiple_choice" ? "multiple_choice" : "written";
-      const description = raw?.section ? `Nhóm ${raw.section} · Ô ${number}` : number ? `Câu ${number}`
+      const description = raw?.selected_area ? `Vùng tự luận ${index+1}` : raw?.section ? `Nhóm ${raw.section} · Ô ${number}` : number ? `Câu ${number}`
         : raw?.kind === "ruled_writing_task" ? "Bài viết" : `Vùng ${index+1}`;
       const options = candidate.resolved_prediction.selected_options;
       const answer = kind === "true_false" && typeof raw?.value === "boolean" ? (raw.value ? "Đúng" : "Sai")
@@ -191,7 +194,10 @@ function gradingRegions(result: RecognitionResult): AnswerRegion[] {
   });
 }
 
-function Results({ result, previews }: RecognitionResponse) {
+function Results({ result, previews, jobId, onRead }: RecognitionResponse & {
+  jobId: string;
+  onRead: (page: number, candidate: Candidate) => void;
+}) {
   return (
     <section id="ocr-results" aria-label="Kết quả nhận diện" className="flex min-w-0 scroll-mt-24 flex-col gap-4" aria-live="polite">
       <div className="flex flex-wrap items-center justify-between gap-3">
@@ -211,16 +217,18 @@ function Results({ result, previews }: RecognitionResponse) {
         const preview = previews.find((item) => item.page_number === page.page_number);
         const lines = page.ocr_lines.flatMap(({ text }) => text ? [text] : []);
         const writingTasks = page.questions.filter(({ raw_prediction: raw }) =>
-          raw && !Array.isArray(raw) && raw.kind === "ruled_writing_task");
+          raw && !Array.isArray(raw) && raw.kind === "ruled_writing_task" && !raw.selected_area);
+        const selectedCount = page.questions.filter(({ raw_prediction: raw }) =>
+          raw && !Array.isArray(raw) && raw.selected_area).length;
         const fillCount = page.questions.filter(({ raw_prediction: raw }) =>
           raw && !Array.isArray(raw) && raw.kind === "inline_fill").length;
         const markCount = page.questions.filter(({ raw_prediction: raw }) =>
           raw && !Array.isArray(raw) && raw.kind === "true_false_mark").length;
-        const questionCount = page.questions.length - writingTasks.length - fillCount - markCount;
+        const questionCount = page.questions.length - writingTasks.length - fillCount - markCount - selectedCount;
         const reasons = page.review_reasons.filter((reason) =>
           reason !== "registration_failed" || !page.review_reasons.includes("auto_reference_fallback"));
         const summary = [questionCount && `${questionCount} câu nhận diện`, markCount && `${markCount} câu Đúng/Sai`,
-          fillCount && `${fillCount} ô điền từ`, writingTasks.length && "Bài viết"]
+          fillCount && `${fillCount} ô điền từ`, writingTasks.length && "Bài viết", selectedCount && `${selectedCount} vùng đọc lại`]
           .filter(Boolean).join(" · ") || (lines.length ? `${lines.length} dòng OCR` : "Chưa đọc được nội dung");
         return (
           <details key={page.page_id} open={page.page_number === 1} className="rounded-3xl border border-line bg-white p-5">
@@ -229,7 +237,7 @@ function Results({ result, previews }: RecognitionResponse) {
               {page.source_document && <span className="ml-2 break-all text-sm font-normal text-muted">{page.source_document.filename}</span>}
             </summary>
             <div className="mt-4 grid gap-5 xl:grid-cols-2">
-              {preview && <img src={`data:image/jpeg;base64,${preview.jpeg_base64}`} alt={`Vùng nhận diện trên trang ${page.page_number}`} className="h-auto w-full rounded-xl border border-line" />}
+              {preview && <WritingAreaPicker jobId={jobId} page={page.page_number} preview={preview.jpeg_base64} onRead={onRead} />}
               <div className="flex min-w-0 flex-col gap-3">
                 <ProcessingErrors errors={page.processing_errors} />
                 {!!reasons.length && <p className="break-words text-sm text-muted">{reasons.map((reason) => WARNINGS[reason] ?? ERRORS[reason] ?? reason).join(" · ")}</p>}
@@ -244,7 +252,8 @@ function Results({ result, previews }: RecognitionResponse) {
                   const studentMark = isTrueFalse && typeof raw.value === "boolean"
                     ? (raw.value ? "Học sinh đánh dấu Đúng (✓)" : "Học sinh đánh dấu Sai (×)")
                     : null;
-                  const label = fillSection ? `Điền từ · Nhóm ${fillSection} · Ô ${detected}` : writingLines ? "Bản chép bài viết"
+                  const label = raw && !Array.isArray(raw) && raw.selected_area ? "Bản chép vùng tự luận"
+                    : fillSection ? `Điền từ · Nhóm ${fillSection} · Ô ${detected}` : writingLines ? "Bản chép bài viết"
                     : question.question_id ? `Câu ${question.question_id}`
                     : detected ? `Câu ${detected} · ${isTrueFalse ? "Đúng/Sai" : "cần đối chiếu"}` : "Chưa khớp số câu";
                   return (
@@ -287,15 +296,29 @@ export function RecognitionPage() {
   const [pending, setPending] = useState(false);
   const [error, setError] = useState("");
   const [data, setData] = useState<(RecognitionResponse & { jobId: string }) | null>(null);
+  const [lastWritingRegion, setLastWritingRegion] = useState<string | null>(null);
   const [status, setStatus] = useState("");
   const nextFileId = useRef(0);
   const activeRequest = useRef<AbortController | null>(null);
   useEffect(() => () => activeRequest.current?.abort(), []);
 
+  function addWritingCandidate(jobId: string, targetPage: number, candidate: Candidate) {
+    setData((current) => {
+      if (!current || current.jobId !== jobId) return current;
+      const pages = current.result.pages.map((page) => page.page_number === targetPage
+        && !page.questions.some((q) => q.candidate_id === candidate.candidate_id)
+        ? { ...page, questions: [...page.questions, candidate] } : page);
+      const status = current.result.processing_errors.length ? current.result.status : "review_required";
+      return { ...current, result: { ...current.result, pages, status } };
+    });
+    setLastWritingRegion(candidate.candidate_id);
+  }
+
   function updateFiles(slot: FileSlot, selection: SelectedFile[]) {
     setFiles((current) => ({ ...current, [slot]: selection }));
     setError("");
     setData(null);
+    setLastWritingRegion(null);
   }
 
   function pickFiles(slot: FileSlot, picked: File[]) {
@@ -396,8 +419,10 @@ export function RecognitionPage() {
           </div>
         </fieldset>
       </form>
-      {data && <Results key={data.result.document_id} result={data.result} previews={data.previews} />}
-      {data && <DraftGradingPanel key={data.jobId} jobId={data.jobId} regions={gradingRegions(data.result)} />}
+      {data && <Results key={data.result.document_id} {...data}
+        onRead={(page, candidate) => addWritingCandidate(data.jobId, page, candidate)} />}
+      {data && <DraftGradingPanel key={data.jobId} jobId={data.jobId} regions={gradingRegions(data.result)}
+        newRegionId={lastWritingRegion} />}
     </main>
   );
 }

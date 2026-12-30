@@ -22,14 +22,17 @@ from .imaging import orient, write_image
 from .layout_inference_v2 import classify_layout, layout_from_images, torch_classifier, verified_template
 from .layout_parser_v2 import LayoutConfig, line_record
 from .mcq_focused_ocr import retry_missing_labels
+from .mcq_layout import TextLine
 from .mixed_worksheet import read_marks, statement_run, statement_window, writing_rows
 from .multiple_choice import pdf_lines
 from .numbered_worksheet import inline_groups, number_labels, picture_marks, picture_numbers, read_numbers
 from .ocr_pipeline import load_image
 from .question_numbers import original_question_catalog
 from .recognition import crop
-from .ruled_writing import clipped_writing_prompt, is_writing_instruction, recognize_ruled_lines, ruled_line_crops, writing_prompt
+from .ruled_writing import (clipped_writing_prompt, is_writing_instruction, recognize_ruled_lines, ruled_line_crops,
+                            writing_heading, writing_prompt)
 from .schema import inside
+from .selected_writing import area_rows
 from .unpaired_circle_marks import (REVISION as MCQ_CIRCLE_REVISION, circle_evidence,
                                     circle_evidence_with_crop_jitter, resolve_unpaired_circle,
                                     standalone_label_evidence)
@@ -514,7 +517,18 @@ class ReleaseService:
             height, width = image.shape[:2]
             try:
                 prompt = writing_prompt(lines, height, width) or clipped_writing_prompt(lines, height, width)
-                if prompt is not None and self._ruled_writing(page, image, prompt, prompt_source):
+                writing_source = prompt_source
+                if prompt is None and (heading := writing_heading(lines, height)) is not None:
+                    x0 = max(0, round(heading.box[0]-.035*width))
+                    y0 = max(0, round(heading.box[3]-.006*height))
+                    y1 = min(height, round(heading.box[3]+.071*height))
+                    focused, engine = self.raster_ocr(image[y0:y1, x0:])
+                    confirmed = [line for line in focused if is_writing_instruction(line.text)]
+                    if len(confirmed) == 1:
+                        line = confirmed[0]
+                        prompt = replace(line, box=(line.box[0]+x0, line.box[1]+y0, line.box[2]+x0, line.box[3]+y0))
+                        writing_source = engine
+                if prompt is not None and self._ruled_writing(page, image, prompt, writing_source):
                     return
                 if self._mixed_worksheet(page, image, lines, prompt_source):
                     return
@@ -523,12 +537,32 @@ class ReleaseService:
             except FAILURES:
                 logger.exception("Worksheet inference failed on page %s", page["page_number"])
         item = PageInput(staged.path, page["page_number"], question_catalog=catalog)
+        prior_reasons = list(page["review_reasons"])
         try:
             self._written(page, item, doc_id, "free_form_handwritten_answer_sheet",
                           trace_root=trace_root, traces=traces)
         except FAILURES:
             logger.exception("Written inference failed on page %s", page["page_number"])
             page["processing_errors"].append(error("inference", "pipeline_failed"))
+        if not page["processing_errors"]:
+            # The general detector can recover a small printed prompt missing from layout OCR.
+            height = image.shape[0]
+            printed = [line for line in page["ocr_lines"] if line["role"] in {"printed_candidate", "unknown"}
+                       and is_writing_instruction(line.get("text")) and line["bbox_xyxy"][3] < .48*height
+                       and line["bbox_xyxy"][3]-line["bbox_xyxy"][1] < .045*height]
+            if len(printed) == 1:
+                line = printed[0]
+                refined = {"page_id": page["page_id"], "layout": [], "ocr_lines": [], "questions": []}
+                try:
+                    prompt = TextLine(tuple(line["bbox_xyxy"]), line["text"])
+                    if self._ruled_writing(refined, image, prompt, line.get("engine")):
+                        page.update(layout=refined["layout"], ocr_lines=refined["ocr_lines"], questions=refined["questions"],
+                                    review_reasons=prior_reasons)
+                        page.pop("question_number_evidence", None)
+                        page.pop("unassigned_handwriting_line_ids", None)
+                        return
+                except FAILURES:
+                    logger.exception("Writing prompt retry failed on page %s", page["page_number"])
         if observed and not any(line.get("text") for line in page["ocr_lines"]):
             lines, source, _ = observed
             page["ocr_lines"] = [region("printed_candidate", list(line.box), text=line.text, engine=source,
@@ -632,6 +666,27 @@ class ReleaseService:
 
     def _ruled_writing(self, page, image, prompt, prompt_source):
         return self._write_rows(page, image, prompt, prompt_source, ruled_line_crops(image, prompt.box))
+
+    def selected_writing(self, page, image, bounds):
+        height, width = image.shape[:2]
+        left, top, right, bottom = (round(value*size) for value, size in zip(bounds, (width, height, width, height)))
+        selection = image[top:bottom, left:right]
+        rows = ruled_line_crops(selection) or area_rows(selection)
+        if len(rows) > 40:
+            raise ValueError("Chọn vùng nhỏ hơn để đọc một câu trả lời tự luận.")
+        sx, sy = page["image_width"]/width, page["image_height"]/height
+        original_rows = [(((x0+left)*sx, (y0+top)*sy, (x1+left)*sx, (y1+top)*sy), pixels)
+                         for (x0, y0, x1, y1), pixels in rows]
+        output = {"page_id": page["page_id"], "layout": [], "ocr_lines": [], "questions": []}
+        if not self._write_rows(output, image, None, None, original_rows):
+            return None
+        candidate = output["questions"][0]
+        if not candidate["raw_recognized_answer"]:
+            return None
+        candidate["candidate_id"] = f"{page['page_id']}:writing-{uuid4().hex}"
+        candidate["raw_prediction"]["selected_area"] = list(bounds)
+        candidate["review_reasons"].append("selected_writing_needs_review")
+        return candidate
 
     def _write_rows(self, page, image, prompt, prompt_source, rows, *, prompt_is_printed=False):
         if not rows:

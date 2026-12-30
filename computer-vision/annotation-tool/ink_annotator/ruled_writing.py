@@ -19,16 +19,21 @@ def is_writing_instruction(text):
     return bool(PROMPT.match(text or ""))
 
 
+def writing_heading(lines, height):
+    headings = [line for line in lines if line.box[3] < .48*height
+                and re.sub(r"[^a-z]", "", (line.text or "").lower()) in {"writingtask", "paragraphwriting"}]
+    return headings[0] if len(headings) == 1 else None
+
+
 def writing_prompt(lines, height, width):
     upper = [line for line in lines if line.box[3] < .48 * height]
     matches = [line for line in upper if is_writing_instruction(line.text)]
     if matches:
         return matches[0] if len(matches) == 1 else None
-    headings = [line for line in upper
-                if re.sub(r"[^a-z]", "", line.text.lower()) in {"writingtask", "paragraphwriting"}]
-    if len(headings) != 1:
+    heading = writing_heading(upper, height)
+    if heading is None:
         return None
-    x, y, _, bottom = headings[0].box
+    x, y, _, bottom = heading.box
     nearby = [line for line in upper if line.box[1] > y and 0 < line.box[3]-bottom < .11 * height
               and abs(line.box[0]-x) < .15 * width and line.box[2]-line.box[0] > .24 * width]
     return min(nearby, key=lambda line: line.box[1], default=None)
@@ -162,12 +167,14 @@ def recognize_ruled_lines(images, recognize):
     return output
 
 
-def ruled_line_crops(image, prompt_box):
+def ruled_line_crops(image, prompt_box=None):
     """Return normalized model crops with boxes in the untouched preview raster."""
     height, width = image.shape[:2]
-    left = max(0, int(prompt_box[0]-.055 * width))
-    right = min(width, int(max(prompt_box[2]+.08 * width, .987 * width)))
-    top = min(height, int(prompt_box[3]+.008 * height))
+    left, right, top = 0, width, 0
+    if prompt_box is not None:
+        left = max(0, int(prompt_box[0]-.055 * width))
+        right = min(width, int(max(prompt_box[2]+.08 * width, .987 * width)))
+        top = min(height, int(prompt_box[3]+.008 * height))
     gray = cv2.cvtColor(image[top:, left:right], cv2.COLOR_BGR2GRAY) if top < height and right > left else None
     if gray is None or min(gray.shape) < 80:
         return []
