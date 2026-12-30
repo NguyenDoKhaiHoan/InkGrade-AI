@@ -16,6 +16,7 @@ import cv2
 from jsonschema import Draft202012Validator
 
 from .answer_state_resolver_v2 import ResolverPolicy
+from .boxed_answers import answer_frames, frame_crops, frame_prompt, prompt_window
 from .demo_workflow import MAX_DOCUMENT_PAGES, MAX_INPUT_BYTES, PageLimitExceeded, stage_document
 from .exam_service import ExamService, PageInput
 from .imaging import orient, write_image
@@ -530,6 +531,8 @@ class ReleaseService:
                         writing_source = engine
                 if prompt is not None and self._ruled_writing(page, image, prompt, writing_source):
                     return
+                if self._boxed_written(page, image, lines, prompt_source, catalog):
+                    return
                 if self._mixed_worksheet(page, image, lines, prompt_source):
                     return
                 if self._numbered_worksheet(page, image):
@@ -567,6 +570,62 @@ class ReleaseService:
             lines, source, _ = observed
             page["ocr_lines"] = [region("printed_candidate", list(line.box), text=line.text, engine=source,
                                         confidence=None) for line in lines]
+
+    def _boxed_written(self, page, image, lines, prompt_source, catalog):
+        frames = answer_frames(image)
+        if not 2 <= len(frames) <= 30:
+            return False
+        h, w = image.shape[:2]
+        prompts = []
+        previous = 0
+        for frame in frames:
+            window = prompt_window(frame, previous, h, w)
+            previous = frame.box[3]
+            prompts.append((frame_prompt(frame, window, lines), prompt_source, window))
+        # A printed number can be too small in the full-page OCR pass.
+        for index, ((prompt, _, window), frame) in enumerate(zip(prompts, frames, strict=True)):
+            left, top, right, bottom = window
+            if prompt is None and bottom-top >= 12:
+                focused, source = self.raster_ocr(image[top:bottom, left:right])
+                shifted = [replace(line, box=(line.box[0]+left, line.box[1]+top, line.box[2]+left, line.box[3]+top))
+                           for line in focused]
+                prompts[index] = (frame_prompt(frame, window, shifted), source, window)
+        if any(prompt is None for prompt, _, _ in prompts):
+            return False
+        numbers = [prompt[0] for prompt, _, _ in prompts]
+        if numbers != list(range(numbers[0], numbers[0]+len(numbers))) or not numbers[0]:
+            return False
+
+        rows = [frame_crops(image, frame) for frame in frames]
+        readback = {"page_id": page["page_id"], "layout": [], "ocr_lines": [], "questions": []}
+        flat_rows = [row for cropped in rows for row in cropped]
+        if flat_rows:
+            try:
+                self._write_rows(readback, image, None, None, flat_rows)
+            except FAILURES:
+                logger.exception("Boxed answer OCR failed on page %s", page["page_number"])
+        raw = readback["questions"][0]["raw_prediction"] if readback["questions"] else {}
+        readings = iter(raw.get("answer_lines", []))
+
+        for index, (((number, prompt), source, _), frame, cropped) in enumerate(zip(prompts, frames, rows, strict=True), 1):
+            evidence = [{**next(readings, {"text": None, "needs_review": True}), "line_number": row}
+                        for row in range(1, len(cropped)+1)]
+            text = "\n".join(line["text"] for line in evidence if line["text"]) or None
+            reason = "boxed_answer_needs_review" if cropped else "boxed_answer_blank"
+            predicted = {"kind": "boxed_answer", "detected_question_number": str(number), "answer_lines": evidence}
+            if raw.get("ocr_model") and cropped:
+                predicted["ocr_model"] = raw["ocr_model"]
+            expected = (catalog or {}).get(str(number), {}).get("question_text") or ""
+            same_prompt = expected and "".join(c for c in expected.casefold() if c.isalnum()) == "".join(
+                c for c in prompt.text.casefold() if c.isalnum())
+            page["layout"].append(region("question_region", list(prompt.box)))
+            page["ocr_lines"].append(region("printed_candidate", list(prompt.box), text=prompt.text, engine=source))
+            state = "answered" if text else "unknown" if cropped else "blank"
+            page["questions"].append(question(page["page_id"], index, key=number if same_prompt else None, text=prompt.text,
+                raw_text=text, raw=predicted, status=state, boxes=[region("answer_region", list(frame.box))],
+                reasons=[reason], numbered=False))
+        page["ocr_lines"].extend(readback["ocr_lines"])
+        return True
 
     def _mixed_worksheet(self, page, image, lines, prompt_source):
         height, width = image.shape[:2]

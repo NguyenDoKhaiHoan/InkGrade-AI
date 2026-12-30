@@ -16,7 +16,7 @@ export type Candidate = {
   raw_recognized_answer: string | null;
   raw_prediction?: {
     detected_question_number?: string | null;
-    kind?: "ruled_writing_task" | "true_false_mark" | "inline_fill";
+    kind?: "ruled_writing_task" | "boxed_answer" | "true_false_mark" | "inline_fill";
     value?: boolean | null;
     section?: number;
     selected_area?: number[];
@@ -81,6 +81,7 @@ const WARNINGS: Record<string, string> = {
   selected_writing_needs_review: "Kiểm tra bản chép của vùng tự luận vừa khoanh trước khi chấm.",
   true_false_mark_review: "Đối chiếu dấu học sinh đã đánh với ảnh bài làm.",
   inline_fill_needs_review: "Đối chiếu chữ trong ô với ảnh bài làm.",
+  boxed_answer_needs_review: "Đối chiếu phần chữ trong khung trả lời trước khi chấm.",
   worksheet_writing_needs_review: "Cần kiểm tra phần viết bên dưới các câu Đúng/Sai.",
 };
 const DOCUMENTS = ".pdf,.png,.jpg,.jpeg";
@@ -246,21 +247,26 @@ function Results({ result, previews, jobId, onRead }: RecognitionResponse & {
                   const answer = question.raw_recognized_answer || selected_options.join(", ");
                   const raw = question.raw_prediction;
                   const detected = raw && !Array.isArray(raw) ? raw.detected_question_number : null;
-                  const writingLines = raw && !Array.isArray(raw) && raw.kind === "ruled_writing_task" ? raw.answer_lines : null;
+                  const boxed = raw && !Array.isArray(raw) && raw.kind === "boxed_answer";
+                  const writingLines = raw && !Array.isArray(raw) && (raw.kind === "ruled_writing_task" || boxed)
+                    && raw.answer_lines?.length ? raw.answer_lines : null;
                   const isTrueFalse = raw && !Array.isArray(raw) && raw.kind === "true_false_mark";
                   const fillSection = raw && !Array.isArray(raw) && raw.kind === "inline_fill" ? raw.section : null;
                   const studentMark = isTrueFalse && typeof raw.value === "boolean"
                     ? (raw.value ? "Học sinh đánh dấu Đúng (✓)" : "Học sinh đánh dấu Sai (×)")
                     : null;
+                  const reviewReasons = question.review_reasons.filter((reason) => reason !== "boxed_answer_blank");
                   const label = raw && !Array.isArray(raw) && raw.selected_area ? "Bản chép vùng tự luận"
-                    : fillSection ? `Điền từ · Nhóm ${fillSection} · Ô ${detected}` : writingLines ? "Bản chép bài viết"
+                    : fillSection ? `Điền từ · Nhóm ${fillSection} · Ô ${detected}` : boxed ? `Câu ${detected}`
+                    : writingLines ? "Bản chép bài viết"
                     : question.question_id ? `Câu ${question.question_id}`
                     : detected ? `Câu ${detected} · ${isTrueFalse ? "Đúng/Sai" : "cần đối chiếu"}` : "Chưa khớp số câu";
                   return (
                     <article key={question.candidate_id} className="rounded-xl border border-line p-3 [overflow-wrap:anywhere]">
                       <h3 className="font-extrabold">{label}</h3>
                       {question.question_text && <p>{question.question_text}</p>}
-                      {!writingLines && <p className="text-sm font-bold text-pen-deep">{studentMark ?? STATES[answer_state] ?? answer_state}</p>}
+                      {!writingLines && <p className="text-sm font-bold text-pen-deep">{boxed && answer_state === "blank"
+                        ? "Ô trả lời trống · cần xác nhận" : studentMark ?? STATES[answer_state] ?? answer_state}</p>}
                       {writingLines ? (
                         <div className="mt-2 grid gap-1">
                           {writingLines.map((line) => (
@@ -272,7 +278,9 @@ function Results({ result, previews, jobId, onRead }: RecognitionResponse & {
                       ) : !isTrueFalse && answer && <p className="whitespace-pre-wrap">{answer}</p>}
                       {!!canceled_options.length && <p className="text-sm">Đã gạch: {canceled_options.join(", ")}</p>}
                       {!!ambiguous_options.length && <p className="text-sm">Chưa rõ: {ambiguous_options.join(", ")}</p>}
-                      {!!question.review_reasons.length && <p className="text-sm text-muted">{question.review_reasons.map((reason) => WARNINGS[reason] ?? reason).join(" · ")}</p>}
+                      {!!reviewReasons.length && <p className="text-sm text-muted">
+                        {reviewReasons.map((reason) => WARNINGS[reason] ?? reason).join(" · ")}
+                      </p>}
                     </article>
                   );
                 })}

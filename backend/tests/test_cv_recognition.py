@@ -250,6 +250,58 @@ def test_unruled_writing_selection_preserves_a_short_crop_and_separates_long_ans
     assert all(left[0][3] < right[0][1] for left, right in zip(rows, rows[1:]))
 
 
+def test_boxed_short_answers_keep_printed_questions_out_of_the_transcript(tmp_path, monkeypatch):
+    cv = pytest.importorskip("ink_annotator.cv_release")
+    import cv2
+    import numpy as np
+    from contextlib import nullcontext
+    from types import SimpleNamespace
+    from ink_annotator.mcq_layout import TextLine
+
+    image = np.full((1000, 800, 3), 255, dtype=np.uint8)
+    for top in (300, 450, 600):
+        cv2.rectangle(image, (85, top), (715, top+56), (205, 205, 205), 1)
+        cv2.line(image, (85, top+28), (715, top+28), (205, 205, 205), 1)
+    cv2.putText(image, "Every Wednesday", (101, 321), cv2.FONT_HERSHEY_SIMPLEX, .65, (10, 10, 10), 2)
+    # A faint ink stroke in the third box must remain unknown if the recognizer abstains.
+    cv2.line(image, (118, 617), (126, 610), (135, 135, 135), 2)
+
+    layout = [TextLine((85, 275, 445, 291), "1. When does Lina volunteer?"),
+              TextLine((85, 574, 480, 589), "3. Give one reason Lina joined.")]
+    exam = SimpleNamespace(inference_lock=nullcontext(), pipeline=SimpleNamespace(recognizer=None, paddle_recognizer=None))
+
+    def read_chips(chips):
+        assert len(chips) == 2
+        return [("Every Wednesday", .97), ("", .12)]
+
+    recognizer = SimpleNamespace(recognize_scored_crops=read_chips)
+    manifest = {"release_id": "test-rc", "models": {}, "mcq": {"layout": {}, "resolver": {}}}
+    service = cv.ReleaseService(manifest, tmp_path, exam_service=exam, writing_recognizer=recognizer)
+    monkeypatch.setattr(service, "_observe_layout", lambda *a, **k: (layout, "paddleocr", {"questions": []}))
+    monkeypatch.setattr(service, "raster_ocr", lambda band: ([
+        TextLine((36, band.shape[0]-25, 52, band.shape[0]-9), "2."),
+        TextLine((68, band.shape[0]-25, 405, band.shape[0]-9), "How many lamps did Lina repair?"),
+    ], "paddleocr"))
+    source = cv.InputDocument("synthetic.png", b"scan")
+    request = cv.ReleaseRequest("short-writing", cv.AUTO, source)
+    result = cv.release_envelope(request, manifest)
+    page = cv.page_envelope(result["document_id"], 1, 800, 1000)
+    staged = SimpleNamespace(path=tmp_path / "synthetic.png", number=1)
+    service._automatic_page(request, page, image, staged, source, result["document_id"], None, None, None,
+                            trace_root=None, traces={})
+    result.update(pages=[page], document_type=page["document_type"], processing_time_ms=0, status="review_required")
+    cv.verify_result(result)
+    first, second, third = page["questions"]
+    assert [row["raw_prediction"]["detected_question_number"] for row in page["questions"]] == ["1", "2", "3"]
+    assert first["question_text"] == "When does Lina volunteer?"
+    assert first["raw_recognized_answer"] == "Every Wednesday"
+    assert first["resolved_prediction"]["answer_state"] == "answered"
+    assert second["question_text"] == "How many lamps did Lina repair?"
+    assert second["resolved_prediction"]["answer_state"] == "blank"
+    assert third["resolved_prediction"]["answer_state"] == "unknown"
+    assert all(row["raw_recognized_answer"] is None for row in (second, third))
+
+
 def test_automatic_registration_failure_recognizes_the_submission_directly(tmp_path, monkeypatch):
     cv = pytest.importorskip("ink_annotator.cv_release")
     import pymupdf

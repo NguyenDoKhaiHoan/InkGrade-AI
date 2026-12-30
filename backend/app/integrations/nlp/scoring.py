@@ -27,9 +27,9 @@ def objective_value(text, kind):
 def grade_reviewed(question, answer, references, rubric, kind):
     if detect_prompt_injection(answer):
         return None, "student_instruction", []
-    if not references:
-        return None, "missing_key", []
     if kind in {"multiple_choice", "true_false"}:
+        if not references:
+            return None, "missing_key", []
         references = [objective_value(value, kind) for value in references]
         answer = objective_value(answer, kind) if answer else ""
         if None in references:
@@ -42,6 +42,8 @@ def grade_reviewed(question, answer, references, rubric, kind):
             {"criterion_id": row["id"], "suggested_points": 0.0, "feedback": ""}
             for row in rubric["criteria"]
         ]
+    if not references:
+        return None, "missing_key", []
     results = [grade_answer(question, answer, reference, rubric, question_type=kind,
                             strict_reference=kind == "fill_blank") for reference in references]
     scored = [result for result in results if result["status"] == "graded" and not result["needs_review"]]
