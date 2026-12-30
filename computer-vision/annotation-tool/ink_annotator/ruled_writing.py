@@ -96,6 +96,72 @@ def _baselines(dots):
     return max(runs, key=len) if max(map(len, runs)) >= 5 else []
 
 
+def _line_ink(strip, threshold, spacing):
+    ink = (strip < threshold).astype(np.uint8)
+    _, labels, stats, _ = cv2.connectedComponentsWithStats(ink, connectivity=8)
+    _, ink_y, _, ink_height, area = stats.T
+    keep = (area >= max(8, .055*spacing)) & (ink_height >= .15*spacing)
+    # Short strokes cut by the upper edge usually belong to the previous row.
+    keep &= (ink_y > 0) | (ink_height >= .36*spacing)
+    keep[0] = False
+    return keep[labels]
+
+
+def _include_faint_ink(strip, spacing, x0, x1):
+    """Extend a supported line into nearby faint words, excluding isolated marks."""
+    faint = _line_ink(strip, 215, spacing)
+    columns = np.flatnonzero(faint.any(axis=0))
+    groups = np.split(columns, np.flatnonzero(np.diff(columns) > .85*spacing)+1)
+    for group in groups:
+        if group.size and group[0] <= x1 and group[-1] >= x0:
+            x0, x1 = min(x0, group[0]), max(x1, group[-1])
+    return x0, x1
+
+
+def _word_gap_crops(image):
+    height, width = image.shape[:2]
+    if width < 9 * height:
+        return [image]
+    gray = cv2.medianBlur(image[:, :, 0], 3)
+    ink = gray[round(.15*height):round(.9*height)] < 211
+    quiet = ink.sum(axis=0) <= max(1, round(.025*height))
+    quiet[:round(.32*width)] = False
+    quiet[round(.68*width):] = False
+    edges = np.flatnonzero(np.diff(np.r_[False, quiet, False]))
+    gaps = [(left, right) for left, right in zip(edges[::2], edges[1::2]) if right-left >= max(4, round(.085*height))]
+    if not gaps:
+        return [image]
+    left, right = max(gaps, key=lambda gap: (gap[1]-gap[0]) * (1-.5*abs(sum(gap)/width-1)))
+    middle = (left+right)//2
+    return [cv2.copyMakeBorder(part, 0, 0, 5, 5, cv2.BORDER_CONSTANT, value=(255, 255, 255))
+            for part in (image[:, :middle].copy(), image[:, middle:].copy())]
+
+
+def recognize_ruled_lines(images, recognize):
+    """Read long rows at a word gap and retry the complete row if a piece is uncertain."""
+    groups = [_word_gap_crops(image) for image in images]
+    crops = [part for group in groups for part in group]
+    predictions = recognize(crops)
+    if len(predictions) != len(crops):
+        raise ValueError("Writing OCR returned a different number of crops")
+    pieces = iter(predictions)
+    output, retry = [], []
+    for index, group in enumerate(groups):
+        if len(group) == 1:
+            output.append(next(pieces))
+            continue
+        readings = [next(pieces) for _ in group]
+        if all(text.strip() and score is not None and .82 <= score <= 1 for text, score in readings):
+            output.append((" ".join(text.strip() for text, _ in readings), min(score for _, score in readings)))
+        else:
+            retry.append(index)
+            output.append(("", None))
+    if retry:
+        for index, reading in zip(retry, recognize([images[index] for index in retry]), strict=True):
+            output[index] = reading
+    return output
+
+
 def ruled_line_crops(image, prompt_box):
     """Return normalized model crops with boxes in the untouched preview raster."""
     height, width = image.shape[:2]
@@ -136,14 +202,7 @@ def ruled_line_crops(image, prompt_box):
         previous = baselines[index-1] if index else row-spacing
         y0, y1 = max(0, round(previous+.11*spacing)), min(h, round(row+.11*spacing))
         strip = flat[y0:y1]
-        ink = (strip < 170).astype(np.uint8)
-        _, labels, stats, _ = cv2.connectedComponentsWithStats(ink, connectivity=8)
-        _, ink_y, _, ink_height, area = stats.T
-        keep = (area >= max(8, .055*spacing)) & (ink_height >= .15*spacing)
-        # Short strokes cut by the upper edge usually belong to the previous row.
-        keep &= (ink_y > 0) | (ink_height >= .36*spacing)
-        keep[0] = False
-        ys, xs = np.nonzero(keep[labels])
+        ys, xs = np.nonzero(_line_ink(strip, 170, spacing))
         if xs.size < .6 * spacing:
             continue
         span = np.ptp(xs)
@@ -152,7 +211,8 @@ def ruled_line_crops(image, prompt_box):
         if span < .65 * spacing and not short_continuation:
             continue
         pad = max(3, round(.09 * spacing))
-        x0, x1 = max(0, xs.min()-pad), min(w, xs.max()+pad+1)
+        ink_left, ink_right = _include_faint_ink(strip, spacing, xs.min(), xs.max())
+        x0, x1 = max(0, ink_left-pad), min(w, ink_right+pad+1)
         ink_top, ink_bottom = max(0, ys.min()-pad), min(y1-y0, ys.max()+pad+1)
         crop = cv2.copyMakeBorder(strip[ink_top:ink_bottom, x0:x1], pad, pad, pad, pad,
                                   cv2.BORDER_CONSTANT, value=255)

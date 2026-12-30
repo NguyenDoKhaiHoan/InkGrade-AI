@@ -263,6 +263,8 @@ def test_ruled_paragraph_stays_one_answer_and_marks_uncertain_rows(tmp_path, wri
                         cv2.FONT_HERSHEY_SIMPLEX, 1, (37, 37, 37), 2)
         elif index == 5:
             cv2.putText(image, "it.", (122, baseline-9), cv2.FONT_HERSHEY_SIMPLEX, 1.15, (37, 37, 37), 2)
+            cv2.putText(image, "zz", (490, baseline-9), cv2.FONT_HERSHEY_SIMPLEX, .8, (196, 196, 196), 2)
+    cv2.putText(image, "faint words", (635, 230), cv2.FONT_HERSHEY_SIMPLEX, .8, (194, 194, 194), 2)
 
     heading = TextLine((97, 100, 245, 131), "Writing Task")
     prompt = TextLine((100, 133, 680, 163), "Write a paragraph about your school.")
@@ -291,6 +293,7 @@ def test_ruled_paragraph_stays_one_answer_and_marks_uncertain_rows(tmp_path, wri
     exam = SimpleNamespace(inference_lock=nullcontext(), pipeline=SimpleNamespace(recognizer=None, paddle_recognizer=engine))
     manifest = {"release_id": "test-rc", "models": {}, "mcq": {"layout": {}, "resolver": {}}}
     service = cv.ReleaseService(manifest, tmp_path, exam_service=exam, writing_recognizer=dedicated)
+    monkeypatch.setattr(cv, "recognize_ruled_lines", lambda images, predict: predict(images))
     source = cv.InputDocument("synthetic.png", b"scan")
     result = cv.release_envelope(cv.ReleaseRequest("writing", cv.FREE_FORM, source), manifest)
     page = cv.page_envelope(result["document_id"], 1, 850, 980)
@@ -314,4 +317,29 @@ def test_ruled_paragraph_stays_one_answer_and_marks_uncertain_rows(tmp_path, wri
     assert answer["raw_prediction"]["answer_lines"][1]["needs_review"]
     assert answer["raw_prediction"]["answer_lines"][2]["text"] is None
     assert answer["raw_prediction"]["answer_lines"][-1]["text"] == "it."
+    assert page["ocr_lines"][1]["bbox_xyxy"][2] > 700
+    assert page["ocr_lines"][-1]["bbox_xyxy"][2] < 200
     assert "Unsupported words" not in answer["raw_recognized_answer"]
+
+
+def test_split_writing_row_reads_halves_in_order_and_retries_uncertain_split():
+    writing = pytest.importorskip("ink_annotator.ruled_writing")
+    import numpy as np
+
+    image = np.full((40, 440, 3), 255, dtype=np.uint8)
+    image[12:28, 30:198] = 20
+    image[12:28, 235:410] = 20
+    calls = []
+
+    def recognize(crops):
+        calls.append(crops)
+        if len(calls) == 1:
+            assert len(crops) == 4 and all(crop.shape[1] < image.shape[1] for crop in crops)
+            return [("First part", .97), ("second part", .91), ("Tentative", .88), ("part", .55)]
+        assert len(crops) == 1 and crops[0] is image
+        return [("Second complete row", .92)]
+
+    assert writing.recognize_ruled_lines([image, image], recognize) == [
+        ("First part second part", .91), ("Second complete row", .92),
+    ]
+    assert len(calls) == 2

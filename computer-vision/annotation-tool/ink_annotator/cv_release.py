@@ -26,7 +26,7 @@ from .multiple_choice import pdf_lines
 from .ocr_pipeline import load_image
 from .question_numbers import original_question_catalog
 from .recognition import crop
-from .ruled_writing import clipped_writing_prompt, is_writing_instruction, ruled_line_crops, writing_prompt
+from .ruled_writing import clipped_writing_prompt, is_writing_instruction, recognize_ruled_lines, ruled_line_crops, writing_prompt
 from .schema import inside
 from .unpaired_circle_marks import (REVISION as MCQ_CIRCLE_REVISION, circle_evidence,
                                     circle_evidence_with_crop_jitter, resolve_unpaired_circle,
@@ -540,9 +540,7 @@ class ReleaseService:
             recognizer = self._writing_recognizer
             if recognizer is not None:
                 try:
-                    predictions = recognizer.recognize_scored_crops(images)
-                    if len(predictions) != len(images):
-                        raise ValueError("Writing OCR returned a different number of lines")
+                    predictions = recognize_ruled_lines(images, recognizer.recognize_scored_crops)
                 except FAILURES:
                     logger.exception("Dedicated writing OCR failed; retrying with the release models")
                     predictions = None
@@ -561,14 +559,22 @@ class ReleaseService:
                 engine, read_floor, review_floor = "trocr", .57, .75
             if not prompt_text:
                 pixels = crop(image, tuple(round(value) for value in prompt.box))
-                if paddle is not None:
-                    padded = cv2.copyMakeBorder(pixels, 3, 3, 5, 5, cv2.BORDER_CONSTANT, value=(255, 255, 255))
-                    readings = paddle.recognize_scored_crops([pixels, padded])
+                padded = cv2.copyMakeBorder(pixels, 3, 3, 5, 5, cv2.BORDER_CONSTANT, value=(255, 255, 255))
+                prompt_recognizers = (paddle,) if recognizer is paddle else (recognizer, paddle)
+                for prompt_recognizer in prompt_recognizers:
+                    if prompt_recognizer is None:
+                        continue
+                    try:
+                        readings = prompt_recognizer.recognize_scored_crops([pixels, padded])
+                    except FAILURES:
+                        logger.exception("Could not re-read the printed writing prompt")
+                        continue
                     confirmed = [(candidate, score) for candidate, score in readings
                                  if score is not None and score >= .65 and is_writing_instruction(candidate)]
                     if confirmed:
                         candidate, _ = max(confirmed, key=lambda reading: reading[1])
                         prompt_text, prompt_source = candidate, "paddleocr"
+                        break
                 if not prompt_text and handwriting is not None:
                     candidate, score = handwriting.recognize_crops([pixels])[0]
                     if score is not None and score >= .60 and is_writing_instruction(candidate):
