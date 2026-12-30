@@ -1,1 +1,2 @@
-# Thêm SDK của nhà cung cấp sau khi nhóm chọn và duyệt tích hợp.
+# Optional runtime providers may be added after integration review.
+# sentence-transformers>=3,<6
