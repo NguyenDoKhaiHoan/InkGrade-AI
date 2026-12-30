@@ -241,8 +241,10 @@ def test_automatic_batch_keeps_a_readable_page_after_rejecting_a_bad_file(tmp_pa
     assert progress == [(0, 1), (1, 1)]
 
 
-@pytest.mark.parametrize("writing_model", ["release", "dedicated", "unavailable"])
-def test_ruled_paragraph_stays_one_answer_and_marks_uncertain_rows(tmp_path, writing_model):
+@pytest.mark.parametrize("writing_model, clipped_prompt", [
+    ("release", False), ("dedicated", False), ("unavailable", False), ("dedicated", True),
+])
+def test_ruled_paragraph_stays_one_answer_and_marks_uncertain_rows(tmp_path, writing_model, clipped_prompt, monkeypatch):
     cv = pytest.importorskip("ink_annotator.cv_release")
     import cv2
     import numpy as np
@@ -259,17 +261,24 @@ def test_ruled_paragraph_stays_one_answer_and_marks_uncertain_rows(tmp_path, wri
         if index < 5:
             cv2.putText(image, "Some words from a paragraph", (122, baseline-14),
                         cv2.FONT_HERSHEY_SIMPLEX, 1, (37, 37, 37), 2)
+        elif index == 5:
+            cv2.putText(image, "it.", (122, baseline-9), cv2.FONT_HERSHEY_SIMPLEX, 1.15, (37, 37, 37), 2)
 
     heading = TextLine((97, 100, 245, 131), "Writing Task")
     prompt = TextLine((100, 133, 680, 163), "Write a paragraph about your school.")
     assert writing_prompt([heading, prompt], *image.shape[:2]) is prompt
     distorted_prompt = TextLine(prompt.box, " a ery")
     assert writing_prompt([heading, distorted_prompt], *image.shape[:2]) is distorted_prompt
+    clipped = TextLine((100.3, 132.7, 679.8, 163.1), "Wri pagrap about yor schol")
 
     def recognize(images):
-        assert len(images) == 5
+        if clipped_prompt and len(images) == 2:
+            assert images[0].shape[:2] == (30, 580)
+            assert images[1].shape[:2] == (36, 590)
+            return [(clipped.text, .99), (prompt.text, .92)]
+        assert len(images) == 6
         return [("A clean line", .93), ("A tentative line", .78), ("Unsupported words", .18),
-                ("Another line", .91), ("Closing line", .92)]
+                ("Another line", .91), ("Closing line", .92), ("it.", .97)]
 
     def unavailable(images):
         raise RuntimeError("Writing recognizer unavailable")
@@ -285,7 +294,14 @@ def test_ruled_paragraph_stays_one_answer_and_marks_uncertain_rows(tmp_path, wri
     source = cv.InputDocument("synthetic.png", b"scan")
     result = cv.release_envelope(cv.ReleaseRequest("writing", cv.FREE_FORM, source), manifest)
     page = cv.page_envelope(result["document_id"], 1, 850, 980)
-    assert service._ruled_writing(page, image, prompt, "paddleocr")
+    if clipped_prompt:
+        monkeypatch.setattr(service, "_observe_layout", lambda *a, **k: ([clipped], "paddleocr", {"questions": []}))
+        staged = SimpleNamespace(path=tmp_path / "synthetic.png", number=1)
+        service._automatic_page(cv.ReleaseRequest("writing", cv.AUTO, source), page, image, staged, source,
+                                result["document_id"], None, None, None, trace_root=None, traces={})
+        assert page["ocr_lines"][0]["text"] == prompt.text
+    else:
+        assert service._ruled_writing(page, image, prompt, "paddleocr")
     result.update(pages=[page], processing_time_ms=0, status="review_required")
     cv.verify_result(result)
     answer, = page["questions"]
@@ -297,4 +313,5 @@ def test_ruled_paragraph_stays_one_answer_and_marks_uncertain_rows(tmp_path, wri
     assert answer["raw_prediction"]["answer_lines"][0]["needs_review"] == (writing_model == "dedicated")
     assert answer["raw_prediction"]["answer_lines"][1]["needs_review"]
     assert answer["raw_prediction"]["answer_lines"][2]["text"] is None
+    assert answer["raw_prediction"]["answer_lines"][-1]["text"] == "it."
     assert "Unsupported words" not in answer["raw_recognized_answer"]

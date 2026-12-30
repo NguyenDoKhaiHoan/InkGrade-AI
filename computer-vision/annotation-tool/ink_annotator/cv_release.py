@@ -26,7 +26,7 @@ from .multiple_choice import pdf_lines
 from .ocr_pipeline import load_image
 from .question_numbers import original_question_catalog
 from .recognition import crop
-from .ruled_writing import is_writing_instruction, ruled_line_crops, writing_prompt
+from .ruled_writing import clipped_writing_prompt, is_writing_instruction, ruled_line_crops, writing_prompt
 from .schema import inside
 from .unpaired_circle_marks import (REVISION as MCQ_CIRCLE_REVISION, circle_evidence,
                                     circle_evidence_with_crop_jitter, resolve_unpaired_circle,
@@ -505,13 +505,14 @@ class ReleaseService:
 
         page["document_type"] = FREE_FORM
         if observed:
-            prompt = writing_prompt(observed[0], *image.shape[:2])
-            if prompt is not None:
-                try:
-                    if self._ruled_writing(page, image, prompt, observed[1]):
-                        return
-                except FAILURES:
-                    logger.exception("Ruled writing inference failed on page %s", page["page_number"])
+            lines, prompt_source, _ = observed
+            height, width = image.shape[:2]
+            try:
+                prompt = writing_prompt(lines, height, width) or clipped_writing_prompt(lines, height, width)
+                if prompt is not None and self._ruled_writing(page, image, prompt, prompt_source):
+                    return
+            except FAILURES:
+                logger.exception("Ruled writing inference failed on page %s", page["page_number"])
         item = PageInput(staged.path, page["page_number"], question_catalog=catalog)
         try:
             self._written(page, item, doc_id, "free_form_handwritten_answer_sheet",
@@ -559,10 +560,14 @@ class ReleaseService:
             else:
                 engine, read_floor, review_floor = "trocr", .57, .75
             if not prompt_text:
-                pixels = crop(image, prompt.box)
+                pixels = crop(image, tuple(round(value) for value in prompt.box))
                 if paddle is not None:
-                    candidate, score = paddle.recognize_scored_crops([pixels])[0]
-                    if score is not None and score >= .65 and is_writing_instruction(candidate):
+                    padded = cv2.copyMakeBorder(pixels, 3, 3, 5, 5, cv2.BORDER_CONSTANT, value=(255, 255, 255))
+                    readings = paddle.recognize_scored_crops([pixels, padded])
+                    confirmed = [(candidate, score) for candidate, score in readings
+                                 if score is not None and score >= .65 and is_writing_instruction(candidate)]
+                    if confirmed:
+                        candidate, _ = max(confirmed, key=lambda reading: reading[1])
                         prompt_text, prompt_source = candidate, "paddleocr"
                 if not prompt_text and handwriting is not None:
                     candidate, score = handwriting.recognize_crops([pixels])[0]

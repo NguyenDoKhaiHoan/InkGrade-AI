@@ -1,14 +1,17 @@
 """Recover handwritten rows on a sheet with a single printed writing prompt."""
+from difflib import SequenceMatcher
 import re
 
 import cv2
 import numpy as np
 
 
+COMMANDS = ("write", "compose", "draft")
+FORMS = ("paragraph", "essay", "letter", "email", "report", "article", "composition")
 PROMPT = re.compile(
-    r"^\s*(?:writing task\s*[:.\-]?\s*)?(?:write|compose|draft)\s+(?:(?:a|an|one)\s+)?"
+    rf"^\s*(?:writing task\s*[:.\-]?\s*)?(?:{'|'.join(COMMANDS)})\s+(?:(?:a|an|one)\s+)?"
     r"(?:(?:short|brief|descriptive|argumentative|opinion|formal|informal)\s+)*"
-    r"(?:paragraph|essay|letter|email|report|article|composition)\b", re.IGNORECASE,
+    rf"(?:{'|'.join(FORMS)})\b", re.IGNORECASE,
 )
 
 
@@ -29,6 +32,24 @@ def writing_prompt(lines, height, width):
     nearby = [line for line in upper if line.box[1] > y and 0 < line.box[3]-bottom < .11 * height
               and abs(line.box[0]-x) < .15 * width and line.box[2]-line.box[0] > .24 * width]
     return min(nearby, key=lambda line: line.box[1], default=None)
+
+
+def clipped_writing_prompt(lines, height, width):
+    """Propose a small printed line for a second OCR pass after a damaged read."""
+    def resembles(word, options):
+        return any(SequenceMatcher(None, word, option).ratio() >= .75 for option in options)
+
+    candidates = []
+    for line in lines:
+        left, top, right, bottom = line.box
+        if bottom > .32 * height or bottom-top > .038 * height or right-left < .32 * width:
+            continue
+        words = re.findall(r"[a-z]+", line.text.lower())
+        if len(words) < 3 or not {"about", "words"}.intersection(words[2:]):
+            continue
+        if resembles(words[0], COMMANDS) and any(resembles(word, FORMS) for word in words[1:4]):
+            candidates.append(line)
+    return candidates[0] if len(candidates) == 1 else None
 
 
 def _dots_and_angle(gray):
@@ -117,10 +138,18 @@ def ruled_line_crops(image, prompt_box):
         strip = flat[y0:y1]
         ink = (strip < 170).astype(np.uint8)
         _, labels, stats, _ = cv2.connectedComponentsWithStats(ink, connectivity=8)
-        keep = (stats[:, 4] >= max(8, .055*spacing)) & (stats[:, 3] >= .15*spacing)
+        _, ink_y, _, ink_height, area = stats.T
+        keep = (area >= max(8, .055*spacing)) & (ink_height >= .15*spacing)
+        # Short strokes cut by the upper edge usually belong to the previous row.
+        keep &= (ink_y > 0) | (ink_height >= .36*spacing)
         keep[0] = False
         ys, xs = np.nonzero(keep[labels])
-        if xs.size < .6 * spacing or np.ptp(xs) < .65 * spacing:
+        if xs.size < .6 * spacing:
+            continue
+        span = np.ptp(xs)
+        short_continuation = (output and span >= .30*spacing and xs.size >= .04*spacing**2
+                              and ys.max() >= .65*spacing)
+        if span < .65 * spacing and not short_continuation:
             continue
         pad = max(3, round(.09 * spacing))
         x0, x1 = max(0, xs.min()-pad), min(w, xs.max()+pad+1)
