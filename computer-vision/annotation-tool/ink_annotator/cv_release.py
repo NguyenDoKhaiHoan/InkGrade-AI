@@ -22,6 +22,7 @@ from .imaging import orient, write_image
 from .layout_inference_v2 import classify_layout, layout_from_images, torch_classifier, verified_template
 from .layout_parser_v2 import LayoutConfig, line_record
 from .mcq_focused_ocr import retry_missing_labels
+from .mixed_worksheet import read_marks, statement_run, statement_window, writing_rows
 from .multiple_choice import pdf_lines
 from .ocr_pipeline import load_image
 from .question_numbers import original_question_catalog
@@ -251,6 +252,9 @@ class ReleaseService:
         glyphs = pdf_lines(doc.pdf, number, image.shape) if doc.pdf else []
         if glyphs:
             return glyphs, "pdf_text_layer"
+        return self.raster_ocr(image)
+
+    def raster_ocr(self, image):
         if self._raster_ocr is not None:
             return self._raster_ocr(image), "raster_ocr"
         from scripts.collect_layout_v2_ocr import ocr_view
@@ -511,8 +515,10 @@ class ReleaseService:
                 prompt = writing_prompt(lines, height, width) or clipped_writing_prompt(lines, height, width)
                 if prompt is not None and self._ruled_writing(page, image, prompt, prompt_source):
                     return
+                if self._mixed_worksheet(page, image, lines, prompt_source):
+                    return
             except FAILURES:
-                logger.exception("Ruled writing inference failed on page %s", page["page_number"])
+                logger.exception("Worksheet inference failed on page %s", page["page_number"])
         item = PageInput(staged.path, page["page_number"], question_catalog=catalog)
         try:
             self._written(page, item, doc_id, "free_form_handwritten_answer_sheet",
@@ -525,15 +531,58 @@ class ReleaseService:
             page["ocr_lines"] = [region("printed_candidate", list(line.box), text=line.text, engine=source,
                                         confidence=None) for line in lines]
 
+    def _mixed_worksheet(self, page, image, lines, prompt_source):
+        height, width = image.shape[:2]
+        anchors = statement_run(lines, width)
+        if not anchors:
+            return False
+        x0, y0, right, bottom = statement_window(anchors, width, height)
+        focused, _ = self.raster_ocr(image[y0:bottom, x0:right])
+        shifted = [replace(line, box=(line.box[0]+x0, line.box[1]+y0, line.box[2]+x0, line.box[3]+y0))
+                   for line in focused]
+        refined = statement_run(shifted, width, require_mark=False)
+        rows = anchors
+        if {row.number for row in anchors}.issubset(row.number for row in refined):
+            marks = {row.number: row.mark for row in anchors}
+            rows = [replace(row, mark=row.mark or marks.get(row.number)) for row in refined]
+        left = median(row.box[0] for row in anchors)
+        evidence = read_marks(image, rows, left)
+        if sum(answer is not None for _, answer, _ in evidence) < 2:
+            return False
+        for index, (row, answer, mark) in enumerate(evidence, 1):
+            show_mark = "✓" if answer == "true" else "×" if answer == "false" else None
+            boxes = [region("selection_mark", list(mark))] if mark else []
+            page["layout"].append(region("question_region", list(row.box)))
+            page["questions"].append(question(page["page_id"], index, key=None, text=row.text,
+                raw_text=show_mark, raw={"kind": "true_false_mark", "detected_question_number": str(row.number),
+                                         "value": answer == "true" if answer is not None else None},
+                status="answered" if answer else "unknown", boxes=boxes,
+                reasons=["true_false_mark_review"], numbered=False))
+            page["questions"][-1]["question_type"] = "true_false"
+        try:
+            handwritten = writing_rows(image, rows[-1], round(left), right)
+            if handwritten:
+                first_top = handwritten[0][0][1]
+                starters = [line for line in lines if rows[-1].box[3] < line.box[1] < line.box[3] <= first_top
+                            and line.box[0] < .35*width and len(line.text.split()) >= 5]
+                starter = max(starters, key=lambda line: line.box[3], default=None)
+                self._write_rows(page, image, starter, prompt_source, handwritten, prompt_is_printed=True)
+        except FAILURES:
+            logger.exception("Mixed worksheet writing inference failed on page %s", page["page_number"])
+            page["review_reasons"].append("worksheet_writing_needs_review")
+        return True
+
     def _ruled_writing(self, page, image, prompt, prompt_source):
-        rows = ruled_line_crops(image, prompt.box)
+        return self._write_rows(page, image, prompt, prompt_source, ruled_line_crops(image, prompt.box))
+
+    def _write_rows(self, page, image, prompt, prompt_source, rows, *, prompt_is_printed=False):
         if not rows:
             return False
         handwriting = self.exam.pipeline.recognizer
         paddle = self.exam.pipeline.paddle_recognizer
         if self._writing_recognizer is None and paddle is None and handwriting is None:
             return False
-        prompt_text = prompt.text if is_writing_instruction(prompt.text) else None
+        prompt_text = prompt.text if prompt and (prompt_is_printed or is_writing_instruction(prompt.text)) else None
         with self.exam.inference_lock:
             images = [pixels for _, pixels in rows]
             predictions = None
@@ -557,7 +606,7 @@ class ReleaseService:
                 review_floor = .95 if recognizer is self._writing_recognizer else .88
             else:
                 engine, read_floor, review_floor = "trocr", .57, .75
-            if not prompt_text:
+            if prompt and not prompt_text:
                 pixels = crop(image, tuple(round(value) for value in prompt.box))
                 padded = cv2.copyMakeBorder(pixels, 3, 3, 5, 5, cv2.BORDER_CONSTANT, value=(255, 255, 255))
                 prompt_recognizers = (paddle,) if recognizer is paddle else (recognizer, paddle)
@@ -593,17 +642,18 @@ class ReleaseService:
             lines.append(region("answer_region", bounds, text=text or None, engine=engine, confidence=None,
                                 raw_ocr=raw, token_score=score, ocr_status="needs_review" if needs_review else "recognized"))
         reasons = ["writing_lines_need_review"] if any(line["needs_review"] for line in evidence) else []
-        prompt_bounds = list(prompt.box)
-        page["layout"] = [region("question_region", prompt_bounds)]
-        page["ocr_lines"] = [region("printed_candidate", prompt_bounds, text=prompt_text, engine=prompt_source,
-                                    confidence=None), *lines]
+        if prompt:
+            prompt_bounds = list(prompt.box)
+            page["layout"].append(region("question_region", prompt_bounds))
+            page["ocr_lines"].append(region("printed_candidate", prompt_bounds, text=prompt_text,
+                                            engine=prompt_source, confidence=None))
+        page["ocr_lines"].extend(lines)
         prediction = {"kind": "ruled_writing_task", "answer_lines": evidence}
         if model_name := getattr(recognizer, "model_name", None):
             prediction["ocr_model"] = model_name
-        page["questions"] = [question(page["page_id"], 1, key=None, text=prompt_text, numbered=False,
-                                      raw_text="\n".join(texts) or None,
-                                      raw=prediction,
-                                      status="answered" if texts else "unknown", boxes=regions, reasons=reasons)]
+        page["questions"].append(question(page["page_id"], len(page["questions"])+1, key=None, text=prompt_text,
+                                          numbered=False, raw_text="\n".join(texts) or None, raw=prediction,
+                                          status="answered" if texts else "unknown", boxes=regions, reasons=reasons))
         return True
 
     def _written(self, page, item, doc_id, mode, *, trace_root, traces):

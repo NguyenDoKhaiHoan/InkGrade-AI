@@ -41,7 +41,7 @@
       "properties": {
         "candidate_id": {"type": "string"},
         "question_id": {"type": ["string", "null"]},
-        "question_type": {"enum": ["multiple_choice", "written"]},
+        "question_type": {"enum": ["multiple_choice", "written", "true_false"]},
         "question_text": {"type": ["string", "null"]},
         "raw_recognized_answer": {"type": ["string", "null"]},
         "requires_review": {"const": true},

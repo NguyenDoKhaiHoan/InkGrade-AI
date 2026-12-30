@@ -343,3 +343,58 @@ def test_split_writing_row_reads_halves_in_order_and_retries_uncertain_split():
         ("First part second part", .91), ("Second complete row", .92),
     ]
     assert len(calls) == 2
+
+
+def test_mixed_worksheet_reads_marks_and_handwriting_as_distinct_candidates(tmp_path):
+    cv = pytest.importorskip("ink_annotator.cv_release")
+    from contextlib import nullcontext
+    from types import SimpleNamespace
+
+    import cv2
+    import numpy as np
+    from ink_annotator.mcq_layout import TextLine
+    from ink_annotator.mixed_worksheet import statement_run, statement_window
+
+    image = np.full((1320, 1100, 3), 250, dtype=np.uint8)
+    blue = (160, 56, 23)
+    initial, aligned = [], []
+    marks = ("X", "X", "√", "X", "√")
+    for index, mark in enumerate(marks, 1):
+        middle = 230 + 75*index
+        text = f"A printed statement for example {index}."
+        initial.append(TextLine((90, middle-24, 650, middle+24), f"({mark}){index}. {text}"))
+        aligned.append(TextLine((162, middle-20, 650, middle+20), f"){index}. {text}"))
+        if mark == "X":
+            cv2.line(image, (117, middle-21), (142, middle+21), blue, 4)
+            cv2.line(image, (141, middle-21), (117, middle+21), blue, 4)
+        else:
+            cv2.line(image, (113, middle+4), (122, middle+19), blue, 4)
+            cv2.line(image, (122, middle+19), (145, middle-22), blue, 4)
+    starter = TextLine((115, 686, 658, 711), "Write about your plans this week.")
+    for index in range(6):
+        baseline = 795 + 79*index
+        cv2.line(image, (105, baseline), (988, baseline), (48, 48, 48), 2)
+        if index < 5:
+            cv2.putText(image, "My writing for this day", (125, baseline-8), cv2.FONT_HERSHEY_SIMPLEX, .9, blue, 2)
+
+    full = [*initial[1:], starter]
+    x0, y0, _, _ = statement_window(statement_run(full, 1100), 1100, 1320)
+    focused = [TextLine((line.box[0]-x0, line.box[1]-y0, line.box[2]-x0, line.box[3]-y0), line.text)
+               for line in aligned]
+    paddle = SimpleNamespace(recognize_scored_crops=lambda images: [("My writing for this day", .93)]*len(images))
+    exam = SimpleNamespace(inference_lock=nullcontext(), pipeline=SimpleNamespace(recognizer=None, paddle_recognizer=paddle))
+    manifest = {"release_id": "test-rc", "models": {}, "mcq": {"layout": {}, "resolver": {}}}
+    service = cv.ReleaseService(manifest, tmp_path, exam_service=exam, raster_ocr=lambda image: focused)
+    doc = cv.InputDocument("mixed.png", b"scan")
+    result = cv.release_envelope(cv.ReleaseRequest("mixed", cv.FREE_FORM, doc), manifest)
+    page = cv.page_envelope(result["document_id"], 1, 1100, 1320)
+    assert service._mixed_worksheet(page, image, full, "raster_ocr")
+    marks, paragraph = page["questions"][:-1], page["questions"][-1]
+    assert [q["raw_prediction"]["detected_question_number"] for q in marks] == list("12345")
+    assert [q["raw_prediction"]["value"] for q in marks] == [False, False, True, False, True]
+    assert all(q["question_type"] == "true_false" and q["requires_review"] for q in marks)
+    assert paragraph["question_text"] == starter.text
+    assert len(paragraph["raw_prediction"]["answer_lines"]) == 5
+    assert len(page["ocr_lines"]) == 6
+    result.update(pages=[page], processing_time_ms=0, status="review_required")
+    cv.verify_result(result)
