@@ -41,6 +41,6 @@ Mở `http://localhost:5173`, chọn **Dùng tài khoản thử** rồi **Đăng
 
 ## Nhận diện bài làm bằng CV
 
-Trong mục **Nhận diện**, giáo viên tải bài làm dưới dạng ảnh hoặc PDF và có thể tải thêm đề gốc. FastAPI tự xác định luồng nhận diện, sau đó trả ảnh đánh dấu vùng, văn bản OCR và ứng viên đáp án để đối chiếu. Bản tích hợp chạy cục bộ với checkpoint được cấu hình bên ngoài Git. Luồng lớp học, bộ đề và chấm điểm trên giao diện hiện dùng dữ liệu demo. [Cài đặt và chạy OCR](computer-vision/annotation-tool/README.md)
+Trong mục **Nhận diện**, giáo viên tải bài làm dưới dạng ảnh hoặc PDF và có thể tải thêm đề gốc. FastAPI trả ảnh đánh dấu vùng, văn bản OCR và ứng viên đáp án để đối chiếu. Chọn **Qua chấm bài** để ghép với bộ đề hoặc nhập đáp án trực tiếp, đối chiếu bản chép và yêu cầu NLP chấm nháp. Giáo viên có thể duyệt điểm và tải CSV. Danh mục lớp và bộ đề hiện dùng dữ liệu demo. [Cài đặt OCR](computer-vision/annotation-tool/README.md), [luồng chấm và kết quả thử 5 trang](docs/experiments/nlp-examocr-review.md).
 
 

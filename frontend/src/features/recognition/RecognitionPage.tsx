@@ -1,14 +1,16 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
-import { Button } from "../../components/Button";
+import { Button, buttonClass } from "../../components/Button";
 import { Spinner } from "../../components/StatusViews";
 import { API_BASE_URL } from "../../config";
 import { PAGE_CONTAINER } from "../../layouts/pageTheme";
 import { formatBytes } from "../../utils/format";
+import { DraftGradingPanel, type AnswerRegion } from "./DraftGradingPanel";
 
 type ProcessingError = { stage: string; code: string };
 type Candidate = {
   candidate_id: string;
   question_id: string | null;
+  question_type?: "multiple_choice" | "true_false" | "written";
   question_text: string | null;
   raw_recognized_answer: string | null;
   raw_prediction?: {
@@ -169,12 +171,35 @@ function ProcessingErrors({ errors }: { errors: ProcessingError[] }) {
   );
 }
 
+function gradingRegions(result: RecognitionResult): AnswerRegion[] {
+  return result.pages.flatMap((page) => {
+    const regions: AnswerRegion[] = page.questions.map((candidate, index) => {
+      const raw = Array.isArray(candidate.raw_prediction) ? null : candidate.raw_prediction;
+      const number = raw?.detected_question_number;
+      const kind = raw?.kind === "true_false_mark" || candidate.question_type === "true_false" ? "true_false"
+        : raw?.kind === "inline_fill" ? "fill_blank" : candidate.question_type === "multiple_choice" ? "multiple_choice" : "written";
+      const description = raw?.section ? `Nhóm ${raw.section} · Ô ${number}` : number ? `Câu ${number}`
+        : raw?.kind === "ruled_writing_task" ? "Bài viết" : `Vùng ${index+1}`;
+      const options = candidate.resolved_prediction.selected_options;
+      const answer = kind === "true_false" && typeof raw?.value === "boolean" ? (raw.value ? "Đúng" : "Sai")
+        : kind === "multiple_choice" ? (options.length === 1 ? options[0] : "") : candidate.raw_recognized_answer ?? "";
+      return { id: candidate.candidate_id, questionId: candidate.question_id,
+        label: `Trang ${page.page_number} · ${description}`, question: candidate.question_text ?? "", answer, kind };
+    });
+    return regions.map((region, index) => regions.some((other) => other.id !== region.id && other.label === region.label)
+      ? { ...region, label: `${region.label} · Vùng ${index+1}` } : region);
+  });
+}
+
 function Results({ result, previews }: RecognitionResponse) {
   return (
-    <section aria-label="Kết quả nhận diện" className="flex min-w-0 flex-col gap-4" aria-live="polite">
-      <h2 className="text-2xl font-extrabold">
-        {result.status === "review_required" ? "Kết quả OCR cần kiểm tra" : "Chưa có kết quả đủ để đối chiếu"}
-      </h2>
+    <section id="ocr-results" aria-label="Kết quả nhận diện" className="flex min-w-0 scroll-mt-24 flex-col gap-4" aria-live="polite">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <h2 className="text-2xl font-extrabold">
+          {result.status === "review_required" ? "Kết quả OCR cần kiểm tra" : "Chưa có kết quả đủ để đối chiếu"}
+        </h2>
+        <a href="#grading-draft" className={buttonClass("soft")}>Qua chấm bài</a>
+      </div>
       <ProcessingErrors errors={result.processing_errors} />
       {result.rejected_uploads?.map((file) => (
         <p key={file.file_index} className="rounded-xl bg-tint-2 px-4 py-2 text-sm text-pen-deep">
@@ -261,7 +286,7 @@ export function RecognitionPage() {
   const [files, setFiles] = useState<Record<FileSlot, SelectedFile[]>>({ submission: [], original: [] });
   const [pending, setPending] = useState(false);
   const [error, setError] = useState("");
-  const [data, setData] = useState<RecognitionResponse | null>(null);
+  const [data, setData] = useState<(RecognitionResponse & { jobId: string }) | null>(null);
   const [status, setStatus] = useState("");
   const nextFileId = useRef(0);
   const activeRequest = useRef<AbortController | null>(null);
@@ -325,7 +350,7 @@ export function RecognitionPage() {
         if (progress.status === "failed") throw new Error(progress.error ?? "Lượt nhận diện gặp lỗi.");
         if (progress.status === "completed") {
           if (!progress.result || !progress.previews) throw new Error("Backend trả kết quả không đầy đủ.");
-          setData({ result: progress.result, previews: progress.previews });
+          setData({ result: progress.result, previews: progress.previews, jobId: job.job_id });
           break;
         }
         setStatus(progress.status === "queued" ? "Đang chờ xử lý…" : progress.total_pages
@@ -371,7 +396,8 @@ export function RecognitionPage() {
           </div>
         </fieldset>
       </form>
-      {data && <Results key={data.result.document_id} {...data} />}
+      {data && <Results key={data.result.document_id} result={data.result} previews={data.previews} />}
+      {data && <DraftGradingPanel key={data.jobId} jobId={data.jobId} regions={gradingRegions(data.result)} />}
     </main>
   );
 }

@@ -31,9 +31,10 @@ export function GradingPage() {
         <EmptyState
           title="Chưa chọn bộ đề"
           action={
-            <Link to="/exams" className={buttonClass("primary")}>
-              Chọn bộ đề
-            </Link>
+            <div className="flex flex-wrap justify-center gap-2">
+              <Link to="/recognition" className={buttonClass("primary")}>Nhận diện và chấm bài</Link>
+              <Link to="/exams" className={buttonClass("outline")}>Chọn bộ đề</Link>
+            </div>
           }
         >
           Chọn lớp và bộ đề đã có câu hỏi, đáp án mẫu và rubric trước khi chấm.
@@ -87,13 +88,13 @@ export function GradingPage() {
           subtitle={classroom ? `${exam.title} · Lớp ${classroom.code}` : exam.title}
           progress={{ label: "Đã xác nhận", value: confirmedCount, max: roster.length }}
           action={
-            <button
-              type="button"
-              onClick={openUpload}
-              className="min-h-12 rounded-full bg-white px-[22px] font-extrabold text-grading hover:bg-white/90"
-            >
-              Tải ảnh bài làm
-            </button>
+            <div className="flex flex-wrap gap-2">
+              <Link to="/recognition" className={buttonClass("onPen")}>Nhận diện và chấm bài</Link>
+              <button type="button" onClick={openUpload}
+                className="min-h-12 rounded-full bg-white px-[22px] font-extrabold text-grading hover:bg-white/90">
+                Tải vào danh sách lớp
+              </button>
+            </div>
           }
           bubble={bubble}
         />

@@ -80,6 +80,38 @@ for (const withOriginal of [false, true]) {
     await expect(page.getByRole("status").getByText("Đã xử lý 1/2 trang.")).toBeVisible();
     await expect(page.getByRole("heading", { name: "Kết quả OCR cần kiểm tra" })).toBeVisible();
     await expect(page.getByRole("heading", { name: withOriginal ? "Câu 1" : "Câu 1 · cần đối chiếu", exact: true })).toBeVisible();
-    await expect(page.getByText("The student answer", { exact: true })).toBeVisible();
+    await expect(page.getByRole("region", { name: "Kết quả nhận diện" })
+      .getByText("The student answer", { exact: true })).toBeVisible();
+    if (!withOriginal) {
+      await page.route("**/api/grading/drafts", async (route) => {
+        const request = route.request().postDataJSON();
+        expect(request.recognition_job_id).toBe("test-job");
+        const [item] = request.items;
+        expect(item).toMatchObject({ candidate_id: "test-document:p1:q1", answer: "Corrected answer",
+          kind: "fill_blank", references: ["Corrected answer"], max_points: 1 });
+        await route.fulfill({ json: {
+          rows: [{ id: item.id, label: item.label, suggested_points: item.reviewed ? 1 : null, max_points: 1,
+            reason: item.reviewed ? "matches_key" : "ocr_review_required", criterion_scores: [] }],
+          suggested_points: item.reviewed ? 1 : 0, scored_max_points: item.reviewed ? 1 : 0,
+          max_points: 1, review_count: item.reviewed ? 0 : 1,
+        } });
+      });
+      await page.getByRole("link", { name: "Qua chấm bài" }).click();
+      await page.getByLabel("Dạng câu").selectOption("fill_blank");
+      await page.getByLabel("Bài làm đã đọc").fill("Corrected answer");
+      await page.getByLabel("Đáp án mẫu").fill("Corrected answer");
+      await page.getByRole("button", { name: "Chấm nháp" }).click();
+      await expect(page.getByText("Chờ đối chiếu bài làm")).toBeVisible();
+      await expect(page.getByRole("button", { name: "Xác nhận điểm" })).toBeDisabled();
+      await page.getByRole("checkbox", { name: "Đã đối chiếu bài làm" }).check();
+      await page.getByRole("button", { name: "Chấm nháp" }).click();
+      await expect(page.getByText("Khớp đáp án · Đề xuất 1")).toBeVisible();
+      await page.getByRole("spinbutton", { name: "Điểm xác nhận Trang 1 · Câu 1" }).fill("0.5");
+      await page.getByRole("button", { name: "Xác nhận điểm" }).click();
+      await expect(page.getByText("Điểm đã xác nhận 0,5/1")).toBeVisible();
+      const download = page.waitForEvent("download");
+      await page.getByRole("button", { name: "Tải bảng điểm CSV" }).click();
+      expect((await download).suggestedFilename()).toBe("inkgrade-diem-da-xac-nhan.csv");
+    }
   });
 }
