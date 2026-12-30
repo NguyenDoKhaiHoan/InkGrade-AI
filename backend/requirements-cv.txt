@@ -1,3 +1,4 @@
 -r requirements.txt
+requests>=2.31,<3
 -e ../computer-vision/annotation-tool[torch,paddle,pdf]
 paddlepaddle==3.3.1

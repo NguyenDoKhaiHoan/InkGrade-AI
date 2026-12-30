@@ -8,6 +8,7 @@ from app.integrations.computer_vision.routes import router as cv_router
 from app.modules.auth.router import router as auth_router
 from app.modules.classrooms.router import router as classes_router
 from app.modules.exams.router import router as exams_router
+from app.modules.submissions.router import router as submissions_router
 
 app = FastAPI(title="InkGrade AI")
 app.add_exception_handler(ApiError, api_error)
@@ -16,6 +17,7 @@ app.add_exception_handler(StaleDataError, conflict)
 app.include_router(auth_router)
 app.include_router(classes_router)
 app.include_router(exams_router)
+app.include_router(submissions_router)
 app.include_router(cv_router)
 
 
