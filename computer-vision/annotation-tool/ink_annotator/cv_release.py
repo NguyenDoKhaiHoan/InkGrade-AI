@@ -291,6 +291,8 @@ class ReleaseService:
         envelope = release_envelope(req, self.manifest)
         doc_id = envelope["document_id"]
         automatic = req.document_type == AUTO
+        text_catalog = (req.template_metadata is not None and req.original is not None
+                        and Path(req.original.name).suffix.lower() == ".txt")
         if automatic:
             envelope["document_type"] = FREE_FORM
         originals, ref_previews, submissions = [], {}, []
@@ -321,7 +323,7 @@ class ReleaseService:
         if with_original and req.original is None:
             envelope["processing_errors"].append(error("input", "original_required"))
         warnings = []
-        if submissions and req.original and (with_original or automatic):
+        if submissions and req.original and (with_original or (automatic and not text_catalog)):
             try:
                 originals = stage_document(req.original.data, req.original.name, stage/"original")
                 if automatic:
@@ -345,13 +347,13 @@ class ReleaseService:
             envelope["warnings"] = warnings
         if with_original and not envelope["processing_errors"] and len(originals) != len(submissions):
             envelope["processing_errors"].append(error("alignment", "page_count_mismatch"))
-        if req.document_type == FREE_FORM and req.template_metadata is not None:
+        if (req.document_type == FREE_FORM and req.template_metadata is not None) or (automatic and text_catalog):
             try:
                 if not isinstance(req.template_metadata, dict):
                     raise ValueError("Question catalog must be an object")
                 catalog = original_question_catalog(req.template_metadata, envelope["exam_id"],
                                                     req.original.digest if req.original else None)
-                if Path(req.original.name).suffix.lower() == ".txt":
+                if text_catalog:
                     req.original.data.decode("utf-8-sig")
                 else:
                     refs = stage_document(req.original.data, req.original.name, stage/"original-catalog")

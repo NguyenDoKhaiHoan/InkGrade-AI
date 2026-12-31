@@ -20,6 +20,10 @@ Cây thư mục đầy đủ và hướng dẫn kiểm kê nằm trong [bản m�
 
 ## Chạy ứng dụng
 
+**Chạy với dữ liệu thật trên máy cá nhân**. Cài phụ thuộc bằng `npm ci` trong `frontend/` và `python -m pip install -r requirements-dev.txt` trong môi trường ảo ở `backend/`. Sau đó chạy `python -m scripts.dev` từ `backend/`. Lần đầu, đặt tài khoản giáo viên theo hướng dẫn. Lệnh này chạy cả FastAPI và Vite với SQLite. Xem [phạm vi và giới hạn](backend/README.md) về OCR và chấm điểm thủ công.
+
+### Chạy tách riêng để thử giao diện với dữ liệu mẫu
+
 **Backend** dùng Python 3.11. Chạy trong `backend/`, với môi trường ảo đã được kích hoạt theo [hướng dẫn backend](backend/README.md).
 
 ```sh
@@ -41,6 +45,6 @@ Mở `http://localhost:5173`, chọn **Dùng tài khoản thử** rồi **Đăng
 
 ## Nhận diện bài làm bằng CV
 
-Trong mục **Nhận diện**, giáo viên tải bài làm dưới dạng ảnh hoặc PDF và có thể tải thêm đề gốc. FastAPI trả ảnh đánh dấu vùng, văn bản OCR và ứng viên đáp án để đối chiếu. Chọn **Qua chấm bài** để ghép với bộ đề hoặc nhập đáp án trực tiếp, đối chiếu bản chép và yêu cầu NLP chấm nháp. Giáo viên có thể duyệt điểm và tải CSV. Danh mục lớp và bộ đề hiện dùng dữ liệu demo. [Cài đặt OCR](computer-vision/annotation-tool/README.md), [luồng chấm và kết quả thử 5 trang](docs/experiments/nlp-examocr-review.md).
+Trong mục **Nhận diện**, giáo viên tải bài làm dạng ảnh hoặc PDF và có thể tải thêm đề gốc. Giáo viên đối chiếu bản chép, khoanh vùng chữ cần đọc lại, chấm nháp và tải CSV. Trong mục **Chấm bài**, giáo viên nộp ảnh theo bộ đề, duyệt chữ, gán học viên và xác nhận điểm để lưu vào bảng kết quả. [Cài đặt OCR](computer-vision/annotation-tool/README.md), [luồng chấm và kết quả thử 5 trang](docs/experiments/nlp-examocr-review.md).
 
 

@@ -1,0 +1,10 @@
+# Lightweight test dependencies for the CV release fixtures, without model weights.
+-r requirements-dev.txt
+numpy>=1.26,<3
+opencv-python-headless>=4.8,<5
+PyMuPDF>=1.25,<2
+PyYAML>=6
+defusedxml>=0.7
+jsonschema>=4.23,<5
+pandas>=2,<4
+requests>=2.31,<3

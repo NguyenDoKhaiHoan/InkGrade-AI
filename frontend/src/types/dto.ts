@@ -141,6 +141,7 @@ export type QuestionMatchDto = {
 };
 
 export type RecognitionResultDto = {
+  manual_entry?: boolean;
   submission_id: string;
   regions: TextRegionDto[];
   extracted_answers: ExtractedAnswerDto[];

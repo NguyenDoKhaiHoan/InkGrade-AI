@@ -167,7 +167,7 @@ export function UploadDialog({ open, onClose, exam, classroom }: Props) {
           <span className="text-sm text-muted">JPG, PNG hoặc WebP, tối đa 15 MB mỗi ảnh. Mỗi ảnh là bài của một học viên.</span>
         </label>
         <p className="m-0 text-sm text-muted-rose">
-          AI đọc tên ghi trên bài để ghép với danh sách lớp {classroom.code}. Bạn kiểm tra lại tên ở màn chấm bài.
+          Chọn học viên của lớp {classroom.code} ở màn chấm bài để lưu điểm vào bảng kết quả.
         </p>
 
         <div className="flex items-start gap-3 rounded-xl border border-line bg-tint px-3 py-2.5">
@@ -187,7 +187,7 @@ export function UploadDialog({ open, onClose, exam, classroom }: Props) {
             <span id={`${reviewId}-hint`} className="text-sm text-muted">
               {reviewFirst
                 ? "AI chỉ đọc chữ rồi dừng. Bạn sửa chữ đọc sai, sau đó bấm Yêu cầu AI chấm."
-                : "AI đọc chữ rồi chấm ngay. Bạn vẫn sửa chữ và chấm lại từng câu được ở màn chấm."}
+                : "Hệ thống đọc ảnh và mở bản chấm nháp. Hãy đối chiếu chữ trước khi chấm từng câu."}
             </span>
           </span>
         </div>

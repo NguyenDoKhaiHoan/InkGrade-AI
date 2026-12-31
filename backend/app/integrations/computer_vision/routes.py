@@ -107,8 +107,8 @@ async def read_document(file, *, suffixes=DOCUMENT_SUFFIXES, limit=MAX_FILE_BYTE
     return filename, data
 
 
-def request_from_exam(snapshot, documents):
-    from ink_annotator.cv_release import FREE_FORM, InputDocument, ReleaseRequest
+def request_from_exam(snapshot, documents, *, automatic=False):
+    from ink_annotator.cv_release import AUTO, FREE_FORM, InputDocument, ReleaseRequest
 
     try:
         exam = ExamSnapshot.model_validate_json(snapshot)
@@ -131,7 +131,7 @@ def request_from_exam(snapshot, documents):
             for question in questions
         ],
     }
-    return ReleaseRequest(exam.id, FREE_FORM, documents, original, metadata)
+    return ReleaseRequest(exam.id, AUTO if automatic else FREE_FORM, documents, original, metadata)
 
 
 async def release_request(form):

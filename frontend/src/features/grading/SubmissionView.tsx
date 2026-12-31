@@ -203,6 +203,11 @@ export function SubmissionView(props: Props) {
 
   return (
     <PageImagesProvider value={images}>
+      {submission.manualEntry && !locked && (
+        <p role="status" className="m-0 w-full max-w-[1080px] rounded-xl bg-doubt-bg p-3 font-semibold text-doubt-ink">
+          Bài này cần nhập chữ thủ công. Mở Ảnh gốc để đối chiếu, rồi nhập câu trả lời trước khi chấm.
+        </p>
+      )}
       <PaperToolbar
         view={view}
         onViewChange={setView}
