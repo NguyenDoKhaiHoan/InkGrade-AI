@@ -112,6 +112,8 @@ export function ReviewPanel({ base, candidate, exam, saved, rubrics, files, work
     <section className="ws-card ws-review" aria-label="Đối chiếu OCR">
       <div className="ws-card-head"><h3>Đối chiếu OCR</h3>{saved && <span className="ws-pill">Đã đối chiếu</span>}</div>
       {candidate.question_text && <p className="ws-question">{candidate.question_text}</p>}
+      {!saved && candidate.review_reasons.includes("worksheet_guide_answer_needs_review") &&
+        <p className="ws-muted">Kiểm tra chữ và số câu của vùng tìm được trên dòng kẻ.</p>}
       {candidate.confidence.recognition != null && <small>Tín hiệu OCR {Math.round(candidate.confidence.recognition*100)}%</small>}
       <details><summary>Bản OCR gốc</summary><pre>{candidate.raw_recognized_answer || candidate.resolved_prediction.selected_options.join(", ") || "Chưa có bản chép"}</pre></details>
       <div className="ws-form-grid">

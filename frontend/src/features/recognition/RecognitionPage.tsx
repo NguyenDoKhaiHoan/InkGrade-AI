@@ -81,6 +81,7 @@ const WARNINGS: Record<string, string> = {
   selected_writing_needs_review: "Kiểm tra bản chép của vùng tự luận vừa khoanh trước khi chấm.",
   true_false_mark_review: "Đối chiếu dấu học sinh đã đánh với ảnh bài làm.",
   inline_fill_needs_review: "Đối chiếu chữ trong ô với ảnh bài làm.",
+  worksheet_guide_answer_needs_review: "Đối chiếu vùng chữ vừa tách từ dòng kẻ và ghép đúng câu trước khi chấm.",
   boxed_answer_needs_review: "Đối chiếu phần chữ trong khung trả lời trước khi chấm.",
   boxed_number_inferred: "Số câu được suy ra từ hai câu bên cạnh. Hãy đối chiếu với đề.",
   worksheet_writing_needs_review: "Cần kiểm tra phần viết bên dưới các câu Đúng/Sai.",

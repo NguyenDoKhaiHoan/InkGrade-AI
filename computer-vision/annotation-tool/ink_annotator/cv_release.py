@@ -34,11 +34,12 @@ from .question_numbers import original_question_catalog
 from .recognition import crop
 from .ruled_writing import (clipped_writing_prompt, is_writing_instruction, recognize_ruled_lines, ruled_line_crops,
                             writing_heading, writing_prompt)
-from .schema import Box, inside
+from .schema import Box, inside, iou
 from .selected_writing import area_rows
 from .unpaired_circle_marks import (REVISION as MCQ_CIRCLE_REVISION, circle_evidence,
                                     circle_evidence_with_crop_jitter, resolve_unpaired_circle,
                                     standalone_label_evidence)
+from .worksheet_blanks import worksheet_answers
 
 
 MCQ, WRITTEN, FREE_FORM, FREE_MCQ = ("template_based_multiple_choice", "template_based_written_answers",
@@ -400,6 +401,8 @@ class ReleaseService:
                         self._automatic_page(req, page, image, staged, source_doc, doc_id, reference,
                                              original_layouts.get(number) if paired else None, catalog,
                                              trace_root=stage/"diagnostics" if diagnostics else None, traces=traces)
+                        if req.original is None and catalog is None:
+                            self._worksheet_blanks(page, image)
                     elif req.document_type in {MCQ, FREE_MCQ}:
                         if orientation != 1:
                             page["processing_errors"].append(error("input", "exif_rotation_requires_normalized_upload"))
@@ -424,6 +427,8 @@ class ReleaseService:
                             self._written(page, PageInput(staged.path, number, question_catalog=catalog), doc_id,
                                           "free_form_handwritten_answer_sheet", trace_root=stage/"diagnostics" if diagnostics else None,
                                           traces=traces)
+                            if req.original is None and catalog is None:
+                                self._worksheet_blanks(page, image)
                 except FAILURES:
                     logger.exception("CV inference failed for %s on page %s", req.document_type, number)
                     page["processing_errors"].append(error("inference", "pipeline_failed"))
@@ -594,6 +599,39 @@ class ReleaseService:
         except FAILURES:
             logger.exception("Notebook writing OCR failed on page %s", page["page_number"])
         return False
+
+    def _worksheet_blanks(self, page, image):
+        if page.get("document_type", FREE_FORM) != FREE_FORM or page["processing_errors"]:
+            return
+        current = page["questions"]
+        if any(isinstance(item["raw_prediction"], dict) and item["raw_prediction"].get("kind") in
+               {"boxed_answer", "ruled_writing_task"} for item in current):
+            return
+        try:
+            occupied = [box["bbox_xyxy"] for item in current for box in item["bounding_boxes"]]
+            candidates = [answer for answer in worksheet_answers(image)
+                          if not any(iou(answer.box, box) >= .25 for box in occupied)]
+            if not candidates:
+                return
+            with self.exam.inference_lock:
+                recognizer = self._writing_recognizer or self.exam.pipeline.paddle_recognizer
+                if recognizer is None:
+                    return
+                readings = recognizer.recognize_scored_crops([answer.crop for answer in candidates])
+            for answer, (text, score) in zip(candidates, readings, strict=True):
+                text = text.strip()
+                if score is None or not isfinite(score) or not .80 <= score <= 1 or not any(char.isalnum() for char in text):
+                    continue
+                box = list(answer.box)
+                kind = "inline_fill" if answer.short else "guided_short_answer"
+                evidence = {"kind": kind, "source": "unpaired_worksheet_guide"}
+                current.append(question(page["page_id"], len(current)+1, key=None, text=None,
+                                        raw_text=text, raw=evidence, status="answered", numbered=False,
+                                        boxes=[region("answer_region", box)], confidence={"recognition": float(score)},
+                                        reasons=["worksheet_guide_answer_needs_review"]))
+        except FAILURES:
+            logger.exception("Worksheet answer-guide OCR failed on page %s", page["page_number"])
+            page["review_reasons"].append("worksheet_guide_ocr_unavailable")
 
     def _boxed_written(self, page, image, lines, prompt_source, catalog):
         frames = answer_frames(image)

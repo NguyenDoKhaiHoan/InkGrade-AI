@@ -165,14 +165,17 @@ def assess(directory, sample, api):
             recognized = candidate_answer(candidate)
             recorded.append({**item, "candidate_id": candidate["candidate_id"], "answer": recognized})
     after_review = grade(api, confirmed)
-    try:
-        from_ocr = grade(api, recorded, ocr.get("job_id"))
-        used_job = bool(recorded)
-    except HTTPError as error:
-        if error.code != 404:
-            raise
+    job_id = ocr.get("job_id")
+    used_job = bool(job_id and recorded)
+    if used_job:
+        try:
+            from_ocr = grade(api, recorded, job_id)
+        except HTTPError as error:
+            if error.code != 404:
+                raise
+            used_job = False
+    if not used_job:
         from_ocr = grade(api, [{key: value for key, value in item.items() if key != "candidate_id"} for item in recorded])
-        used_job = False
 
     def scores(rows):
         available = [row for row in rows if row["suggested_points"] is not None]

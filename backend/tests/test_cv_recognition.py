@@ -1,12 +1,44 @@
+from contextlib import nullcontext
 import json
 from threading import Event
 from time import monotonic, sleep
+from types import SimpleNamespace
 
 import pytest
 from fastapi.testclient import TestClient
 
 from app.integrations.computer_vision import routes
 from app.main import app
+
+
+def test_unpaired_answer_guides_recover_written_ink_without_including_blank_or_printed_rails():
+    cv = pytest.importorskip("ink_annotator.cv_release")
+    cv2 = pytest.importorskip("cv2")
+    numpy = pytest.importorskip("numpy")
+
+    image = numpy.full((920, 700, 3), 245, dtype=numpy.uint8)
+    for row, answer in [(195, "apple"), (335, "today"), (475, "")]:
+        cv2.line(image, (155, row), (330, row-2), (45, 45, 45), 2, cv2.LINE_AA)
+        cv2.putText(image, answer, (168, row-3), cv2.FONT_HERSHEY_SCRIPT_SIMPLEX, .84,
+                    (140, 72, 28), 2, cv2.LINE_AA)
+    cv2.putText(image, "PRINTED", (178, 605), cv2.FONT_HERSHEY_SIMPLEX, .76, (30, 30, 30), 2)
+    cv2.line(image, (155, 610), (330, 610), (45, 45, 45), 2)
+
+    def read(crops):
+        assert len(crops) == 2
+        return [("apple", .94), ("today", .89)]
+
+    service = cv.ReleaseService.__new__(cv.ReleaseService)
+    service._exam = SimpleNamespace(inference_lock=nullcontext())
+    service._writing_recognizer = SimpleNamespace(recognize_scored_crops=read)
+    page = cv.page_envelope("worksheet", 1, 700, 920)
+    page["document_type"] = cv.FREE_FORM
+    service._worksheet_blanks(page, image)
+
+    assert [item["raw_recognized_answer"] for item in page["questions"]] == ["apple", "today"]
+    assert all(item["question_id"] is None and item["requires_review"] and not item["grading_eligible"]
+               for item in page["questions"])
+    assert all(item["raw_prediction"]["kind"] == "inline_fill" for item in page["questions"])
 
 
 def test_unconfigured_cv_returns_503(monkeypatch):

@@ -52,3 +52,23 @@ Sau khi khởi động lại backend, Playwright xác nhận Trợ lý hiển th
 ```powershell
 python -m nlp.evaluation.evaluate_examocr D:/InkAnnotator/assessment-audit-20261231/replay --api http://127.0.0.1:5174/api
 ```
+
+## Sau khi bổ sung nhận diện chữ trên dòng kẻ
+
+Luồng nhận diện ảnh không có đề gốc bổ sung bước phát hiện dòng điền, tách nét bút khỏi đường kẻ và dùng lại model OCR chữ viết tay. Vùng mới giữ khung ảnh gốc, chưa ghép mã câu và cần giáo viên duyệt. Bộ checkpoint CV và quy tắc tính điểm vẫn dùng cấu hình của vòng trước.
+
+| Chỉ số trên cùng 10 ảnh | Trước | Sau bổ sung vùng dòng kẻ |
+| --- | ---: | ---: |
+| Ghép được với đáp án có bản chép chuẩn | 4/87 | 14/87 |
+| Bản chép khớp sau chuẩn hóa | 0/87 | 9/87 |
+| Có điểm khi dùng bản chép OCR | 2/72 | 11/72 |
+| Điểm khớp khi dùng bản chép OCR | 1/72 | 10/72 |
+| Điểm khớp khi dùng bản chép chuẩn | 70/72 | 70/72 |
+
+Đây là phép chạy lại bước nhận diện dòng kẻ trên cùng ảnh và kết quả CV ban đầu, sau đó gọi API chấm nháp thật với ứng viên đã ghép bằng nhãn đối chứng. Mười ảnh đã dùng để tìm lỗi nên bảng chưa đo khả năng tổng quát trên bộ đề độc lập. OCR vẫn nhận thiếu nhiều vùng, đặc biệt với phương án khoanh hoặc viết chữ trong ngoặc. Điểm trùng nhãn có thể xuất hiện dù OCR chép khác khi cả hai bản chép đều nhận cùng mức điểm.
+
+Trên năm trang từ đợt kiểm thử trước, chưa dùng để kiểm tra thuật toán dòng kẻ trong lần sửa này, phép chạy lại tăng từ 4 lên 5 vùng ghép được, từ 2 lên 3 bản chép khớp và từ 4 lên 5 câu trùng điểm đối chứng trên 63 câu đủ dữ liệu. Các thay đổi đến từ một trang có dòng điền. [Số liệu năm trang trước khi sửa](nlp-examocr-review.md)
+
+Chạy lại từ tệp ảnh qua backend thật trên hai trang 1767 và 641. API nhận diện trả 10 vùng dòng kẻ mới, 8/14 bản chép khớp và 10/14 câu trùng điểm khi đối chiếu qua chính ID vùng OCR của lượt đó. Cả hai lượt đều trả vùng cần duyệt. Bộ hồi quy qua 51 test backend và 226 test CV. Build frontend thành công.
+
+Ảnh đầu vào của phép so sánh được đóng gói local ở `D:/InkAnnotator/assessment-audit-20261231/10-anh-kiem-thu-inkgrade.zip`. Tệp kết quả sau bổ sung nằm ở `worksheet-guides-replay/report.json` trong cùng thư mục.
