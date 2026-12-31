@@ -18,7 +18,7 @@ async function login(page: Page) {
   await page.getByLabel("Email", { exact: true }).fill(email);
   await page.getByLabel("Mật khẩu", { exact: true }).fill(password);
   await page.getByRole("button", { name: "Đăng nhập", exact: true }).click();
-  await expect(page.getByRole("heading", { name: "Trợ lý chấm bài" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Trợ lý chấm bài" })).toBeVisible({ timeout: 20000 });
 }
 
 async function attach(page: Page, submission: string, original?: string) {
@@ -136,7 +136,15 @@ test("workspace đọc dấu trắc nghiệm và giữ câu mơ hồ để duy�
 
 test("workspace báo tệp sai định dạng và đọc thống kê từ backend", async ({ page }) => {
   test.skip(!credentials || !sample, "Requires a local backend and permitted sample image");
+  test.setTimeout(60000);
   await login(page);
+  const setup = page.locator("summary").filter({ hasText: /Cấu hình OpenAI|OpenAI đã cấu hình/ });
+  await setup.click();
+  await expect(page.getByText("backend/.env", { exact: true })).toBeVisible();
+  if (process.env.INKGRADE_EXPECT_OPENAI === "true") {
+    await expect(setup).toContainText("OpenAI đã cấu hình");
+  }
+  await setup.click();
   await page.getByLabel("Tệp đính kèm").setInputFiles({
     name: "unsupported.csv", mimeType: "text/csv", buffer: Buffer.from("answer,score"),
   });

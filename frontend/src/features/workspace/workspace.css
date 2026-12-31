@@ -61,6 +61,9 @@
 .ws-compose-actions select { max-width: 100%; }
 .ws-pill { display:inline-flex; align-items:center; gap:.5rem; background:var(--ws-wash); color:var(--ws-accent); border-radius:999px; padding:.3rem .65rem; font-size:.83rem; font-weight:730; }
 .ws-context { display:grid; gap:.65rem; }
+.ws-capabilities { display:grid; gap:.2rem; }
+.ws-capabilities summary { cursor:pointer; }
+.ws-capabilities details p { margin-top:.25rem; }
 .ws-card { padding:.75rem; display:grid; gap:.55rem; min-width:0; }
 .ws-card-head { justify-content:space-between; }
 .ws-document :is(img,iframe) { width:100%; display:block; border:0; }

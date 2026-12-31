@@ -22,6 +22,8 @@ Cây thư mục đầy đủ và hướng dẫn kiểm kê nằm trong [bản m�
 
 [Kiến trúc](docs/SYSTEM_ARCHITECTURE.md) · [Demo từng luồng](docs/DEMO_GUIDE.md) · [Cấu hình OpenAI](docs/OPENAI_INTEGRATION_GUIDE.md) · [Báo cáo bàn giao](docs/FINAL_INTEGRATION_REPORT.md)
 
+[Kiểm thử OCR và chấm trên 10 trang có nhãn](docs/experiments/assessment-audit-20261231.md)
+
 **Chạy với dữ liệu thật trên máy cá nhân**. Cài phụ thuộc bằng `npm ci` trong `frontend/` và `python -m pip install -r requirements-dev.txt` trong môi trường ảo ở `backend/`. Sau đó chạy `python -m scripts.dev` từ `backend/`. Lần đầu, đặt tài khoản giáo viên theo hướng dẫn. Lệnh này chạy cả FastAPI và Vite với SQLite. Xem [phạm vi và giới hạn](backend/README.md) về OCR và chấm điểm thủ công.
 
 ### Chạy tách riêng để thử giao diện với dữ liệu mẫu

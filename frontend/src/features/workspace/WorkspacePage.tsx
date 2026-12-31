@@ -325,8 +325,16 @@ export function WorkspacePage() {
         </form>
       </section>
       {contextOpen && <aside className="ws-context" aria-label="Đối chiếu và rubric">
-        <p className="ws-capabilities">{caps?.ocr_configured ? "OCR sẵn sàng" : "OCR chưa xác nhận cấu hình"}
-          {caps && ` · ${caps.openai.configured && caps.openai.sdk_available ? caps.openai.model : "OpenAI chưa cấu hình"}`}</p>
+        <div className="ws-capabilities">
+          <p>{caps?.ocr_configured ? "OCR sẵn sàng" : "OCR chưa xác nhận cấu hình"}</p>
+          {caps && <details>
+            <summary>{caps.openai.configured && caps.openai.sdk_available
+              ? `OpenAI đã cấu hình · ${caps.openai.model}` : "Cấu hình OpenAI"}</summary>
+            <p>{!caps.openai.sdk_available ? "Backend thiếu SDK OpenAI." : !caps.openai.configured ? "Backend chưa có API key." : "Backend đã nhận cấu hình."}</p>
+            <p>Điền <code>OPENAI_API_KEY</code> trong <code>backend/.env</code>, rồi khởi động lại backend và tải lại trang.</p>
+            <p>Câu tự luận dùng OpenAI khi giáo viên duyệt bản chép và chọn gửi đi.</p>
+          </details>}
+        </div>
         {current && <>
           {current.submission_id && <Link to={`/grading/${current.submission_id}`}>Mở bài nộp và xác nhận điểm</Link>}
           {current.files.length > 0 && <ul className="ws-files">{current.files.map(file => <li key={file.id}>
