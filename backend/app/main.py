@@ -7,6 +7,7 @@ from app.common.errors import ApiError, api_error, conflict
 from app.integrations.computer_vision.routes import router as cv_router
 from app.modules.auth.router import router as auth_router
 from app.modules.classrooms.router import router as classes_router
+from app.modules.conversations.router import router as conversations_router
 from app.modules.exams.router import router as exams_router
 from app.modules.grading.router import router as grading_router
 from app.modules.submissions.router import router as submissions_router
@@ -21,6 +22,7 @@ app.include_router(exams_router)
 app.include_router(submissions_router)
 app.include_router(cv_router)
 app.include_router(grading_router)
+app.include_router(conversations_router)
 
 
 @app.exception_handler(RequestValidationError)

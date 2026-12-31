@@ -3,6 +3,7 @@ import { NavLink, Outlet, useLocation } from "react-router";
 import { ErrorBoundary } from "../components/ErrorBoundary";
 import { RouteSkeleton } from "../components/Skeleton";
 import { ErrorState } from "../components/StatusViews";
+import { USE_MOCK } from "../config";
 import { UploadDialog } from "../features/submissions/UploadDialog";
 import { useCurrentExam } from "../hooks/useCurrentExam";
 import { useCatalog } from "../stores/catalog";
@@ -29,6 +30,9 @@ const iconProps = {
 } as const;
 
 const NAV = [
+  ...(!USE_MOCK ? [{ to: "/workspace", label: "Trợ lý", icon: (
+    <svg {...iconProps}><path d="M4 4h16v12H9l-5 4zM8 8h8m-8 4h5" /></svg>
+  ) }] : []),
   {
     to: "/classes",
     label: "Lớp học",
@@ -154,7 +158,7 @@ function Sidebar({ theme, onUpload }: { theme: PageTheme; onUpload: () => void }
           </svg>
         </button>
       </div>
-      <nav aria-label="Chính" className="grid grid-cols-5 gap-1 lg:flex lg:flex-col">
+      <nav aria-label="Chính" className={`grid ${USE_MOCK ? "grid-cols-5" : "grid-cols-6"} gap-1 lg:flex lg:flex-col`}>
         {NAV.map((item) => (
           <NavLink key={item.to} to={item.to} className={navClass(theme)}>
             {item.icon}

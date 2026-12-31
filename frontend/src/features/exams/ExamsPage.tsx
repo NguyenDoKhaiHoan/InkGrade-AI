@@ -4,6 +4,7 @@ import { Button, buttonClass } from "../../components/Button";
 import { DockedStats } from "../../components/DockedStats";
 import { BannerSheet, bannerButtonClass, PageBanner } from "../../components/PageBanner";
 import { Pill, ProgressRing, StatTile } from "../../components/Tiles";
+import { USE_MOCK } from "../../config";
 import { PAGE_CONTAINER } from "../../layouts/pageTheme";
 import * as api from "../../services/api";
 import { useCatalog } from "../../stores/catalog";
@@ -316,6 +317,7 @@ export function ExamsPage() {
                           >
                             {selected ? "Mở màn chấm bài" : "Chấm bộ đề này"}
                           </Button>
+                          {!USE_MOCK && <Link to={`/workspace?exam=${encodeURIComponent(exam.id)}`} className={buttonClass("outline")}>Mở hội thoại</Link>}
                         </div>
                       </li>
                     );

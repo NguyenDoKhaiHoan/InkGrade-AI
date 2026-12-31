@@ -73,7 +73,7 @@ npm run dev                  # "/api/..." được proxy tới http://127.0.0.1:
 
 | Biến | Mặc định | Ý nghĩa |
 | --- | --- | --- |
-| `VITE_USE_MOCK` | khác `false` | `false` để gọi Backend thật. |
+| `VITE_USE_MOCK` | Dev dùng mock, build dùng API thật | `false` để nối backend khi dev. `true` để build riêng cho kiểm thử mock. |
 | `VITE_API_BASE_URL` | `/api` | Tiền tố URL của API. Đặt URL đầy đủ nếu không qua proxy; khi đó Backend phải bật CORS. |
 | `VITE_API_PROXY_TARGET` | `http://127.0.0.1:8000` | Địa chỉ Backend mà proxy `/api` của `npm run dev` chuyển tới. |
 

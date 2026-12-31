@@ -32,7 +32,7 @@ export type RequestOptions = {
   /** false với request không cần đăng nhập, như /auth/login. */
   auth?: boolean;
   /** "blob" để nhận tệp, như ảnh bài làm. Mặc định đọc JSON. */
-  as?: "json" | "blob";
+  as?: "json" | "blob" | "stream";
 };
 
 function buildUrl(path: string, query?: RequestOptions["query"]): string {
@@ -88,7 +88,7 @@ async function toApiError(response: Response): Promise<ApiError> {
 }
 
 export async function request<T>(method: string, path: string, options: RequestOptions = {}): Promise<T> {
-  const headers: Record<string, string> = { Accept: options.as === "blob" ? "*/*" : "application/json" };
+  const headers: Record<string, string> = { Accept: options.as === "blob" ? "*/*" : options.as === "stream" ? "text/event-stream" : "application/json" };
   let body: BodyInit | undefined;
   if (options.form) {
     body = options.form;
@@ -113,6 +113,7 @@ export async function request<T>(method: string, path: string, options: RequestO
   }
   if (response.status === 204) return undefined as T;
   if (options.as === "blob") return (await response.blob()) as T;
+  if (options.as === "stream") return response.body as T;
   const text = await response.text();
   return (text ? JSON.parse(text) : undefined) as T;
 }

@@ -85,3 +85,42 @@ class Confirmation(Base):
     action: Mapped[str]
     points: Mapped[float]
     created_at: Mapped[str] = mapped_column(default=now)
+
+
+class Conversation(Base):
+    __tablename__ = "conversations"
+    teacher_id: Mapped[str] = mapped_column(ForeignKey("teachers.id", ondelete="CASCADE"), index=True)
+    exam_id: Mapped[str | None] = mapped_column(ForeignKey("exams.id", ondelete="SET NULL"))
+    submission_id: Mapped[str | None] = mapped_column(ForeignKey("submissions.id", ondelete="SET NULL"))
+    title: Mapped[str]
+    state: Mapped[str]
+    job: Mapped[dict | None] = mapped_column(JSON)
+    raw_result: Mapped[dict | None] = mapped_column(JSON, deferred=True)
+    previews: Mapped[list | None] = mapped_column(JSON, deferred=True)
+    reviews: Mapped[list] = mapped_column(JSON, default=list)
+    rubrics: Mapped[list] = mapped_column(JSON, default=list)
+    assessment: Mapped[dict | None] = mapped_column(JSON)
+    updated_at: Mapped[str] = mapped_column(default=now, onupdate=now)
+    version: Mapped[int] = mapped_column(default=1)
+    __mapper_args__ = {"version_id_col": version}
+
+
+class ConversationMessage(Base):
+    __tablename__ = "conversation_messages"
+    conversation_id: Mapped[str] = mapped_column(ForeignKey("conversations.id", ondelete="CASCADE"), index=True)
+    role: Mapped[str]
+    kind: Mapped[str]
+    content: Mapped[str]
+    data: Mapped[dict | None] = mapped_column(JSON)
+    created_at: Mapped[str] = mapped_column(default=now)
+
+
+class ConversationFile(Base):
+    __tablename__ = "conversation_files"
+    conversation_id: Mapped[str] = mapped_column(ForeignKey("conversations.id", ondelete="CASCADE"), index=True)
+    role: Mapped[str]
+    file_name: Mapped[str]
+    media_type: Mapped[str]
+    size: Mapped[int]
+    data: Mapped[bytes] = mapped_column(LargeBinary, deferred=True)
+    created_at: Mapped[str] = mapped_column(default=now)

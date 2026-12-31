@@ -7,3 +7,4 @@ psycopg[binary]==3.3.11
 argon2-cffi==25.1.0
 Pillow==13.0.0
 python-dotenv==1.2.5
+openai>=2.8,<3

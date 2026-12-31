@@ -9,6 +9,9 @@ import { ExamsPage } from "../features/exams/ExamsPage";
 import { GradingPage } from "../features/grading/GradingPage";
 import { RecognitionPage } from "../features/recognition/RecognitionPage";
 import { ResultsPage } from "../features/results/ResultsPage";
+import { WorkspacePage } from "../features/workspace/WorkspacePage";
+import { TeacherAnalytics, TeachingLibrary } from "../features/workspace/TeacherResources";
+import { USE_MOCK } from "../config";
 import { AppLayout } from "../layouts/AppLayout";
 import { CatalogProvider } from "../stores/catalog";
 import { useSession } from "../stores/session";
@@ -22,7 +25,7 @@ function RequireAuth({ children }: { children: ReactNode }) {
 
 function HomeRedirect() {
   const { examId } = useSession();
-  return <Navigate to={examId ? "/grading" : "/exams"} replace />;
+  return <Navigate to={USE_MOCK ? (examId ? "/grading" : "/exams") : "/workspace"} replace />;
 }
 
 function NotFoundPage() {
@@ -56,6 +59,9 @@ export function AppRoutes() {
         }
       >
         <Route index element={<HomeRedirect />} />
+          <Route path="workspace" element={<WorkspacePage />} />
+          <Route path="library" element={<TeachingLibrary />} />
+          <Route path="analytics" element={<TeacherAnalytics />} />
         <Route path="classes" element={<ClassesPage />} />
         <Route path="exams" element={<ExamsPage />} />
         <Route path="exams/new" element={<ExamEditorPage />} />

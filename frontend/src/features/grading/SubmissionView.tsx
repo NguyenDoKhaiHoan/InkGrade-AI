@@ -1,6 +1,8 @@
 import { useState } from "react";
+import { Link } from "react-router";
 import { Button } from "../../components/Button";
 import { Spinner } from "../../components/StatusViews";
+import { USE_MOCK } from "../../config";
 import * as api from "../../services/api";
 import { errorMessage } from "../../services/errors";
 import type { Exam, Student, Submission } from "../../types";
@@ -203,6 +205,9 @@ export function SubmissionView(props: Props) {
 
   return (
     <PageImagesProvider value={images}>
+      {!USE_MOCK && <Link className="w-fit font-bold underline" to={`/workspace?exam=${encodeURIComponent(exam.id)}&submission=${encodeURIComponent(submission.id)}`}>
+        Phân tích bài trong hội thoại
+      </Link>}
       {submission.manualEntry && !locked && (
         <p role="status" className="m-0 w-full max-w-[1080px] rounded-xl bg-doubt-bg p-3 font-semibold text-doubt-ink">
           Bài này cần nhập chữ thủ công. Mở Ảnh gốc để đối chiếu, rồi nhập câu trả lời trước khi chấm.

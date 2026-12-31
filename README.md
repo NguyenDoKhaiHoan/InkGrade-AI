@@ -1,6 +1,6 @@
 # InkGrade AI
 
-InkGrade AI là dự án hỗ trợ giáo viên chấm bài kiểm tra tiếng Anh viết tay. Hệ thống dự kiến quản lý bộ đề, nhận ảnh bài làm, phân biệt chữ in với chữ viết tay, trích xuất và đối chiếu câu trả lời. AI đề xuất điểm và nhận xét theo rubric. Giáo viên kiểm tra, điều chỉnh và xác nhận điểm cuối cùng.
+InkGrade AI là trợ lý hội thoại hỗ trợ giáo viên đọc và đánh giá bài kiểm tra tiếng Anh. Giáo viên mở hội thoại, tải đề và bài làm, kiểm tra vùng OCR, xác nhận bản chép và phân tích theo rubric. Điểm chính thức được giáo viên xác nhận ở màn Chấm bài.
 
 ## Cấu trúc dự án
 
@@ -19,6 +19,8 @@ InkGrade AI là dự án hỗ trợ giáo viên chấm bài kiểm tra tiếng A
 Cây thư mục đầy đủ và hướng dẫn kiểm kê nằm trong [bản mô tả bộ khung](docs/project-overview/repository-layout.md).
 
 ## Chạy ứng dụng
+
+[Kiến trúc](docs/SYSTEM_ARCHITECTURE.md) · [Demo từng luồng](docs/DEMO_GUIDE.md) · [Cấu hình OpenAI](docs/OPENAI_INTEGRATION_GUIDE.md) · [Báo cáo bàn giao](docs/FINAL_INTEGRATION_REPORT.md)
 
 **Chạy với dữ liệu thật trên máy cá nhân**. Cài phụ thuộc bằng `npm ci` trong `frontend/` và `python -m pip install -r requirements-dev.txt` trong môi trường ảo ở `backend/`. Sau đó chạy `python -m scripts.dev` từ `backend/`. Lần đầu, đặt tài khoản giáo viên theo hướng dẫn. Lệnh này chạy cả FastAPI và Vite với SQLite. Xem [phạm vi và giới hạn](backend/README.md) về OCR và chấm điểm thủ công.
 

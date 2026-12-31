@@ -14,7 +14,7 @@ Pytest chạy từ `backend/` theo [README backend](../backend/README.md). Với
 
 ```sh
 npm ci --prefix frontend
-npm run build --prefix frontend
+VITE_USE_MOCK=true npm run build --prefix frontend
 cd testing
 npm ci
 npx playwright install chromium
@@ -22,3 +22,5 @@ npm run test:e2e
 ```
 
 Playwright khởi động Vite Preview trên cổng 4173. GitHub Actions cài Chromium và thư viện hệ thống trước khi chạy smoke test.
+
+Trong PowerShell, đặt `$env:VITE_USE_MOCK='true'` trước lệnh build cho hồi quy mock. Để chạy với backend thật, đặt `INKGRADE_LIVE_BASE_URL` và cấu hình tệp theo [nhật ký kiểm thử tích hợp](../docs/E2E_TEST_REPORT.md).
