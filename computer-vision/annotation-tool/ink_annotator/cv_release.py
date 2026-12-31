@@ -14,12 +14,14 @@ from uuid import uuid4
 
 import cv2
 from jsonschema import Draft202012Validator
+import numpy as np
 
 from .answer_state_resolver_v2 import ResolverPolicy
-from .boxed_answers import answer_frames, frame_crops, frame_prompt, prompt_window
+from .boxed_answers import (ISOLATED_NUMBER, answer_frames, frame_crops, frame_prompt, notebook_rows, number_crop,
+                            prompt_window, prompt_without_number)
 from .demo_workflow import MAX_DOCUMENT_PAGES, MAX_INPUT_BYTES, PageLimitExceeded, stage_document
 from .exam_service import ExamService, PageInput
-from .imaging import orient, write_image
+from .imaging import deskew, orient, transform_box, write_image
 from .layout_inference_v2 import classify_layout, layout_from_images, torch_classifier, verified_template
 from .layout_parser_v2 import LayoutConfig, line_record
 from .mcq_focused_ocr import retry_missing_labels
@@ -32,7 +34,7 @@ from .question_numbers import original_question_catalog
 from .recognition import crop
 from .ruled_writing import (clipped_writing_prompt, is_writing_instruction, recognize_ruled_lines, ruled_line_crops,
                             writing_heading, writing_prompt)
-from .schema import inside
+from .schema import Box, inside
 from .selected_writing import area_rows
 from .unpaired_circle_marks import (REVISION as MCQ_CIRCLE_REVISION, circle_evidence,
                                     circle_evidence_with_crop_jitter, resolve_unpaired_circle,
@@ -537,6 +539,9 @@ class ReleaseService:
                     return
                 if self._numbered_worksheet(page, image):
                     return
+                observed_lines = [region("printed_candidate", list(line.box), text=line.text) for line in lines]
+                if self._notebook_written(page, image, observed_lines):
+                    return
             except FAILURES:
                 logger.exception("Worksheet inference failed on page %s", page["page_number"])
         item = PageInput(staged.path, page["page_number"], question_catalog=catalog)
@@ -566,17 +571,56 @@ class ReleaseService:
                         return
                 except FAILURES:
                     logger.exception("Writing prompt retry failed on page %s", page["page_number"])
+            if not page["questions"] and self._notebook_written(page, image, page["ocr_lines"]):
+                page["review_reasons"] = prior_reasons
+                return
         if observed and not any(line.get("text") for line in page["ocr_lines"]):
             lines, source, _ = observed
             page["ocr_lines"] = [region("printed_candidate", list(line.box), text=line.text, engine=source,
                                         confidence=None) for line in lines]
 
+    def _notebook_written(self, page, image, lines):
+        rows = notebook_rows(image, lines)
+        if not rows:
+            return False
+        refined = {"page_id": page["page_id"], "layout": [], "ocr_lines": [], "questions": []}
+        try:
+            if (self._write_rows(refined, image, None, None, rows)
+                    and refined["questions"][0]["raw_recognized_answer"]):
+                page.update(ocr_lines=refined["ocr_lines"], questions=refined["questions"])
+                return True
+        except FAILURES:
+            logger.exception("Notebook writing OCR failed on page %s", page["page_number"])
+        return False
+
     def _boxed_written(self, page, image, lines, prompt_source, catalog):
         frames = answer_frames(image)
-        if not 2 <= len(frames) <= 30:
+        source_height, source_width = image.shape[:2]
+        inverse = None
+        if not frames:
+            aligned, matrix = deskew(image)
+            if aligned is image:
+                return False
+            frames = answer_frames(aligned)
+            tolerant = answer_frames(aligned, tolerate_slant=True)
+            if (len(tolerant), sum(len(frame.rules) for frame in tolerant)) > (
+                    len(frames), sum(len(frame.rules) for frame in frames)):
+                frames = tolerant
+            if not frames:
+                return False
+            inverse = np.linalg.inv(matrix)
+            image = aligned
+            shifted = []
+            for line in lines:
+                geometry = Box(0, line.box)
+                transform_box(geometry, matrix)
+                shifted.append(TextLine(geometry.xyxy, line.text))
+            lines = shifted
+        if len(frames) > 30 or len(frames) == 1 and len(frames[0].rules) < 4:
             return False
         h, w = image.shape[:2]
         prompts = []
+        unnumbered = {}
         previous = 0
         for frame in frames:
             window = prompt_window(frame, previous, h, w)
@@ -590,6 +634,21 @@ class ReleaseService:
                 shifted = [replace(line, box=(line.box[0]+left, line.box[1]+top, line.box[2]+left, line.box[3]+top))
                            for line in focused]
                 prompts[index] = (frame_prompt(frame, window, shifted), source, window)
+                if prompts[index][0] is None and (text := prompt_without_number(frame, window, shifted)) is not None:
+                    unnumbered[index] = text
+        if unnumbered:
+            digits = self.focused_ocr([number_crop(image, frames[index], line) for index, line in unnumbered.items()])
+            for (index, line), digit in zip(unnumbered.items(), digits, strict=True):
+                if match := ISOLATED_NUMBER.fullmatch(digit):
+                    _, source, window = prompts[index]
+                    prompts[index] = ((int(match[1]), line), source, window)
+        inferred = set()
+        if prompts[0][0] and prompts[-1][0] and prompts[-1][0][0]-prompts[0][0][0] == len(prompts)-1:
+            for index, line in unnumbered.items():
+                prompt, source, window = prompts[index]
+                if prompt is None:
+                    prompts[index] = ((prompts[0][0][0]+index, line), source, window)
+                    inferred.add(index)
         if any(prompt is None for prompt, _, _ in prompts):
             return False
         numbers = [prompt[0] for prompt, _, _ in prompts]
@@ -606,6 +665,7 @@ class ReleaseService:
                 logger.exception("Boxed answer OCR failed on page %s", page["page_number"])
         raw = readback["questions"][0]["raw_prediction"] if readback["questions"] else {}
         readings = iter(raw.get("answer_lines", []))
+        layout_start, ocr_start, question_start = (len(page[field]) for field in ("layout", "ocr_lines", "questions"))
 
         for index, (((number, prompt), source, _), frame, cropped) in enumerate(zip(prompts, frames, rows, strict=True), 1):
             evidence = [{**next(readings, {"text": None, "needs_review": True}), "line_number": row}
@@ -616,15 +676,23 @@ class ReleaseService:
             if raw.get("ocr_model") and cropped:
                 predicted["ocr_model"] = raw["ocr_model"]
             expected = (catalog or {}).get(str(number), {}).get("question_text") or ""
-            same_prompt = expected and "".join(c for c in expected.casefold() if c.isalnum()) == "".join(
+            same_prompt = index-1 not in inferred and expected and "".join(c for c in expected.casefold() if c.isalnum()) == "".join(
                 c for c in prompt.text.casefold() if c.isalnum())
             page["layout"].append(region("question_region", list(prompt.box)))
             page["ocr_lines"].append(region("printed_candidate", list(prompt.box), text=prompt.text, engine=source))
             state = "answered" if text else "unknown" if cropped else "blank"
             page["questions"].append(question(page["page_id"], index, key=number if same_prompt else None, text=prompt.text,
                 raw_text=text, raw=predicted, status=state, boxes=[region("answer_region", list(frame.box))],
-                reasons=[reason], numbered=False))
+                reasons=[reason, *(["boxed_number_inferred"] if index-1 in inferred else [])], numbered=False))
         page["ocr_lines"].extend(readback["ocr_lines"])
+        if inverse is not None:
+            regions = [*page["layout"][layout_start:], *page["ocr_lines"][ocr_start:],
+                       *(box for item in page["questions"][question_start:] for box in item["bounding_boxes"])]
+            for item in regions:
+                geometry = Box(0, tuple(item["bbox_xyxy"]))
+                transform_box(geometry, inverse)
+                item["bbox_xyxy"] = [max(0., min(value, limit)) for value, limit in
+                                     zip(geometry.xyxy, (source_width, source_height)*2, strict=True)]
         return True
 
     def _mixed_worksheet(self, page, image, lines, prompt_source):

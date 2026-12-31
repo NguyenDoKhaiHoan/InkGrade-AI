@@ -250,7 +250,8 @@ def test_unruled_writing_selection_preserves_a_short_crop_and_separates_long_ans
     assert all(left[0][3] < right[0][1] for left, right in zip(rows, rows[1:]))
 
 
-def test_boxed_short_answers_keep_printed_questions_out_of_the_transcript(tmp_path, monkeypatch):
+@pytest.mark.parametrize("printed_number", ["split", "joined", "missing"])
+def test_boxed_short_answers_keep_printed_questions_out_of_the_transcript(tmp_path, monkeypatch, printed_number):
     cv = pytest.importorskip("ink_annotator.cv_release")
     import cv2
     import numpy as np
@@ -278,10 +279,16 @@ def test_boxed_short_answers_keep_printed_questions_out_of_the_transcript(tmp_pa
     manifest = {"release_id": "test-rc", "models": {}, "mcq": {"layout": {}, "resolver": {}}}
     service = cv.ReleaseService(manifest, tmp_path, exam_service=exam, writing_recognizer=recognizer)
     monkeypatch.setattr(service, "_observe_layout", lambda *a, **k: (layout, "paddleocr", {"questions": []}))
-    monkeypatch.setattr(service, "raster_ocr", lambda band: ([
-        TextLine((36, band.shape[0]-25, 52, band.shape[0]-9), "2."),
-        TextLine((68, band.shape[0]-25, 405, band.shape[0]-9), "How many lamps did Lina repair?"),
-    ], "paddleocr"))
+    def focused(band):
+        top, bottom = band.shape[0]-25, band.shape[0]-9
+        if printed_number == "split":
+            return [TextLine((36, top, 52, bottom), "2."),
+                    TextLine((68, top, 405, bottom), "How many lamps did Lina repair?")], "paddleocr"
+        prefix = "2" if printed_number == "joined" else ""
+        return [TextLine((36, top, 405, bottom), prefix+"How many lamps did Lina repair?")], "paddleocr"
+
+    monkeypatch.setattr(service, "raster_ocr", focused)
+    monkeypatch.setattr(service, "focused_ocr", lambda chips: [""]*len(chips))
     source = cv.InputDocument("synthetic.png", b"scan")
     request = cv.ReleaseRequest("short-writing", cv.AUTO, source)
     result = cv.release_envelope(request, manifest)
@@ -298,8 +305,76 @@ def test_boxed_short_answers_keep_printed_questions_out_of_the_transcript(tmp_pa
     assert first["resolved_prediction"]["answer_state"] == "answered"
     assert second["question_text"] == "How many lamps did Lina repair?"
     assert second["resolved_prediction"]["answer_state"] == "blank"
+    assert ("boxed_number_inferred" in second["review_reasons"]) == (printed_number == "missing")
     assert third["resolved_prediction"]["answer_state"] == "unknown"
     assert all(row["raw_recognized_answer"] is None for row in (second, third))
+
+
+@pytest.mark.parametrize("angle", [0, -3, 3])
+def test_long_boxed_answer_retains_wrapped_prompt_and_page_coordinates(tmp_path, angle):
+    cv = pytest.importorskip("ink_annotator.cv_release")
+    import cv2
+    import numpy as np
+    from contextlib import nullcontext
+    from types import SimpleNamespace
+    from ink_annotator.imaging import transform_box
+    from ink_annotator.mcq_layout import TextLine
+    from ink_annotator.schema import Box
+
+    width, height = 800, 1050
+    image = np.full((height, width, 3), 250, np.uint8)
+    cv2.rectangle(image, (87, 290), (698, 770), (170, 170, 170), 2)
+    for y in range(330, 770, 40):
+        cv2.line(image, (87, y), (698, y), (170, 170, 170), 2)
+    for index, y in enumerate((319, 359, 399), 1):
+        cv2.putText(image, f"Written response line {index}", (110, y), cv2.FONT_HERSHEY_SIMPLEX,
+                    .55, (25, 25, 25), 1, cv2.LINE_AA)
+    matrix = cv2.getRotationMatrix2D((width/2, height/2), angle, 1)
+    image = cv2.warpAffine(image, matrix, (width, height), borderValue=(250, 250, 250))
+    lines = []
+    for box, text in [((87, 237, 630, 253), "1. Describe an experience and explain"),
+                      ((122, 258, 490, 275), "what changed after it.")]:
+        exported = Box(0, box)
+        transform_box(exported, np.vstack((matrix, [0, 0, 1])))
+        lines.append(TextLine(exported.xyxy, text))
+
+    def read_chips(chips):
+        assert len(chips) == 3
+        return [("Answer", .98)]*len(chips)
+
+    manifest = {"release_id": "test-rc", "models": {}, "mcq": {"layout": {}, "resolver": {}}}
+    exam = SimpleNamespace(inference_lock=nullcontext(), pipeline=SimpleNamespace(recognizer=None, paddle_recognizer=None))
+    service = cv.ReleaseService(manifest, tmp_path, exam_service=exam,
+                                writing_recognizer=SimpleNamespace(recognize_scored_crops=read_chips))
+    page = cv.page_envelope("boxed-long", 1, width, height)
+    assert service._boxed_written(page, image, lines, "paddleocr", None)
+    answer, = page["questions"]
+    assert answer["question_text"] == "Describe an experience and explain what changed after it."
+    assert answer["raw_recognized_answer"] == "Answer\nAnswer\nAnswer"
+    expected = Box(0, (87, 290, 698, 770))
+    transform_box(expected, np.vstack((matrix, [0, 0, 1])))
+    assert answer["bounding_boxes"][0]["bbox_xyxy"] == pytest.approx(expected.xyxy, abs=9)
+    assert len(page["ocr_lines"]) == 4
+
+
+def test_notebook_rois_exclude_side_notes_and_keep_a_short_final_line():
+    pytest.importorskip("ink_annotator.cv_release")
+    import cv2
+    import numpy as np
+    from ink_annotator.boxed_answers import notebook_rows
+
+    image = np.full((900, 780, 3), 244, np.uint8)
+    lines = []
+    for y in range(200, 680, 30):
+        cv2.line(image, (100, y), (707, y), (180, 180, 180), 1)
+    for y in range(220, 570, 54):
+        lines.append({"bbox_xyxy": [180, y, 610, y+16], "text": "A written line"})
+    lines.extend([{"bbox_xyxy": [180, 607, 245, 623], "text": "The end."},
+                  {"bbox_xyxy": [490, 616, 640, 631], "text": "Signature"}])
+    rows = notebook_rows(image, lines)
+    assert len(rows) == 8
+    assert rows[-1][0] == (177, 604, 248, 626)
+    assert notebook_rows(np.full_like(image, 244), lines) == []
 
 
 def test_automatic_registration_failure_recognizes_the_submission_directly(tmp_path, monkeypatch):
