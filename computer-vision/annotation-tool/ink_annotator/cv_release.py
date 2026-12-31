@@ -677,13 +677,14 @@ class ReleaseService:
             predicted = {"kind": "boxed_answer", "detected_question_number": str(number), "answer_lines": evidence}
             if raw.get("ocr_model") and cropped:
                 predicted["ocr_model"] = raw["ocr_model"]
-            expected = (catalog or {}).get(str(number), {}).get("question_text") or ""
+            entry = (catalog or {}).get(str(number), {})
+            expected = entry.get("question_text") or ""
             same_prompt = index-1 not in inferred and expected and "".join(c for c in expected.casefold() if c.isalnum()) == "".join(
                 c for c in prompt.text.casefold() if c.isalnum())
             page["layout"].append(region("question_region", list(prompt.box)))
             page["ocr_lines"].append(region("printed_candidate", list(prompt.box), text=prompt.text, engine=source))
             state = "answered" if text else "unknown" if cropped else "blank"
-            page["questions"].append(question(page["page_id"], index, key=number if same_prompt else None, text=prompt.text,
+            page["questions"].append(question(page["page_id"], index, key=entry.get("question_id") if same_prompt else None, text=prompt.text,
                 raw_text=text, raw=predicted, status=state, boxes=[region("answer_region", list(frame.box))],
                 reasons=[reason, *(["boxed_number_inferred"] if index-1 in inferred else [])], numbered=False))
         page["ocr_lines"].extend(readback["ocr_lines"])

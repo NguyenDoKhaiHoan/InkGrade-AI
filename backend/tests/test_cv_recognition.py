@@ -347,9 +347,12 @@ def test_long_boxed_answer_retains_wrapped_prompt_and_page_coordinates(tmp_path,
     service = cv.ReleaseService(manifest, tmp_path, exam_service=exam,
                                 writing_recognizer=SimpleNamespace(recognize_scored_crops=read_chips))
     page = cv.page_envelope("boxed-long", 1, width, height)
-    assert service._boxed_written(page, image, lines, "paddleocr", None)
+    prompt = "Describe an experience and explain what changed after it."
+    catalog = {"1": {"question_id": "saved-question-id", "question_text": prompt}}
+    assert service._boxed_written(page, image, lines, "paddleocr", catalog)
     answer, = page["questions"]
-    assert answer["question_text"] == "Describe an experience and explain what changed after it."
+    assert answer["question_text"] == prompt
+    assert answer["question_id"] == "saved-question-id"
     assert answer["raw_recognized_answer"] == "Answer\nAnswer\nAnswer"
     expected = Box(0, (87, 290, 698, 770))
     transform_box(expected, np.vstack((matrix, [0, 0, 1])))
