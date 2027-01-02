@@ -245,7 +245,7 @@ def test_failed_recognition_can_be_retried_with_the_same_upload(client, catalog,
     await_state(client, url, "OCR_REVIEW_REQUIRED")
 
 
-@pytest.mark.parametrize("scenario", ["grounded", "timeout", "malformed"])
+@pytest.mark.parametrize("scenario", ["grounded", "line_reference", "unknown_line", "timeout", "malformed"])
 def test_openai_sdk_adapter_keeps_schema_privacy_and_failures_explicit(monkeypatch, scenario):
     openai = pytest.importorskip("openai")
     httpx = pytest.importorskip("httpx")
@@ -274,8 +274,9 @@ def test_openai_sdk_adapter_keeps_schema_privacy_and_failures_explicit(monkeypat
             assert "Every Wednesday" in kwargs["input"]
             if scenario == "timeout":
                 raise openai.APITimeoutError(httpx.Request("POST", "https://example.invalid"))
+            evidence = {"line_reference": ["L001"], "unknown_line": ["L099"]}.get(scenario, ["Every Wednesday"])
             output = {"criteria": [{"criterion_id": "meaning", "finding": "supported",
-                                    "evidence": ["Every Wednesday"], "feedback": "Đúng thời gian."}],
+                                    "evidence": evidence, "feedback": "Đúng thời gian."}],
                       "feedback": "Khớp thời gian.", "detected_errors": [], "uncertainty": "", "suggested_improvements": []}
             if scenario == "malformed":
                 output["score"] = 2
@@ -284,10 +285,12 @@ def test_openai_sdk_adapter_keeps_schema_privacy_and_failures_explicit(monkeypat
 
     monkeypatch.setattr(openai, "OpenAI", FakeClient)
     transcript = "Every Wednesday. Contact private@example.test."
-    if scenario == "grounded":
+    if scenario in {"grounded", "line_reference"}:
         result = analyze("When?", transcript, rubric)
-        assert result["criteria"][0]["evidence"] == ["Every Wednesday"]
+        expected = "Every Wednesday." if scenario == "line_reference" else "Every Wednesday"
+        assert result["criteria"][0]["evidence"] == [expected]
         assert result["token_usage"] == 42
     else:
-        with pytest.raises(AnalysisUnavailable, match="timeout" if scenario == "timeout" else "invalid_output"):
+        errors = {"timeout": "timeout", "unknown_line": "ungrounded_evidence", "malformed": "invalid_output"}
+        with pytest.raises(AnalysisUnavailable, match=errors[scenario]):
             analyze("When?", transcript, rubric)
