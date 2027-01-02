@@ -31,3 +31,7 @@ $env:VITE_API_PROXY_TARGET='http://127.0.0.1:8001'
 5. Bấm **Xác nhận điểm đề xuất** để lưu vào hội thoại, hoặc **Xác nhận và lưu điểm lớp** từ bài nộp đã liên kết. Chọn học viên nếu bài nộp chưa được gán.
 
 Đối chiếu câu điền từ theo đáp án đã lưu chạy cục bộ. Câu tự luận cần OpenAI để tạo điểm đề xuất, cùng với đề bài và rubric phù hợp.
+
+Với bài trắc nghiệm tải trực tiếp vào Trợ lý, mở **Bảng điểm đề xuất → Nhập đáp án trắc nghiệm**. Nhập đáp án theo mẫu `1:A 2:C 3:B/D` và điểm mỗi câu, rồi chọn **Dùng đáp án và chấm**. Bảng hiển thị điểm trên phần đã ghép đúng số câu và đọc được phương án.
+
+**Đề xuất đáp án bằng GPT-4o** đọc đề gốc đã đính kèm hoặc văn bản đề gốc được dán vào ô. Kiểm tra và bổ sung đáp án trước khi dùng. Với bài tự luận, mở **Chi tiết từng câu → Bản chép và căn cứ chấm** để xem nhận xét ngữ pháp và gợi ý sửa.

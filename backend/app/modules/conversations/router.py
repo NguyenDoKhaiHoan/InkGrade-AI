@@ -17,13 +17,13 @@ from app.common.errors import ApiError, required
 from app.database.models import Classroom, Conversation, ConversationFile, ConversationMessage, Exam, Submission, now
 from app.database.session import Db
 from app.integrations.computer_vision import routes as cv
-from app.integrations.nlp.openai_assessment import openai_status
+from app.integrations.nlp.openai_assessment import AnalysisUnavailable, openai_status, suggest_key
 from app.modules.auth.router import Auth
 
 from . import proposal, service as svc
 from .documents import MAX_UPLOAD, checked_file, extract_notes
 from .schemas import (ApproveProposal, Assess, ConfirmRubric, Create, MessageInput, Process, ProposalOptions, Rename,
-                      Review, Role, RubricInput, StartProposal, TeacherReview)
+                      Review, Role, RubricInput, ScoreAnswerKey, StartProposal, SuggestAnswerKey, TeacherReview)
 
 
 router = APIRouter(prefix="/api/conversations", tags=["conversations"])
@@ -130,6 +130,8 @@ async def upload(cid: str, role: Role, request: Request, db: Db, auth: Auth):
         if not isinstance(file, UploadFile):
             raise ApiError(422, "FILE_REQUIRED", "Hãy chọn tệp.")
         name, media, data = checked_file(file.filename, await file.read(MAX_UPLOAD+1), role)
+        if role == "answer_key" and name == proposal.ANSWER_KEY_NAME:
+            raise ApiError(422, "BAD_FILE_NAME", "Dùng ô nhập đáp án trắc nghiệm để cập nhật đáp án của hội thoại.")
     finally:
         await form.close()
     row = svc.owned(db, auth, cid, lock=True)
@@ -417,6 +419,48 @@ def start_proposal(db, row, tasks, request_id, options):
 def create_proposal(cid: str, body: StartProposal, db: Db, auth: Auth, tasks: BackgroundTasks):
     options = body.model_dump(include=set(ProposalOptions.model_fields))
     return start_proposal(db, svc.owned(db, auth, cid, lock=True), tasks, body.request_id, options)
+
+
+def standalone_choices(row):
+    candidates = svc.candidates(row)
+    if row.exam_id or row.submission_id or not candidates or any(
+        item.get("question_type") != "multiple_choice" for item in candidates.values()
+    ):
+        raise ApiError(409, "ANSWER_KEY_UNAVAILABLE", "Ô đáp án này dành cho bài trắc nghiệm được tải trực tiếp vào hội thoại.")
+
+
+@router.put("/{cid}/proposal/answer-key", status_code=202)
+def score_answer_key(cid: str, body: ScoreAnswerKey, db: Db, auth: Auth, tasks: BackgroundTasks):
+    row = svc.owned(db, auth, cid, lock=True)
+    svc.reconcile(db, row)
+    editable(row)
+    standalone_choices(row)
+    proposal.save_answer_key(db, row, body)
+    options = body.model_dump(include=set(ProposalOptions.model_fields))
+    return start_proposal(db, row, tasks, body.request_id, options)
+
+
+@router.post("/{cid}/proposal/suggest-answer-key")
+def suggest_answer_key(cid: str, body: SuggestAnswerKey, db: Db, auth: Auth):
+    row = svc.owned(db, auth, cid)
+    standalone_choices(row)
+    original = body.original_text
+    if not original:
+        source = next((file for file in svc.files_for(db, row.id) if file.role == "original"), None)
+        if source:
+            original = "\n".join(line["text"] for page in row.raw_result["pages"]
+                                 for line in page.get("original_ocr_lines", []) if line.get("text"))
+            if not original and source.file_name.lower().endswith(".pdf"):
+                original = extract_notes(source.data, ".pdf")
+    if not original.strip():
+        raise ApiError(422, "ORIGINAL_TEXT_REQUIRED", "Dán nội dung đề gốc, gồm số câu, phương án và đoạn đọc nếu có.")
+    try:
+        return suggest_key(original[:30000])
+    except AnalysisUnavailable as error:
+        text = {"quota_exhausted": "Dự án OpenAI đã hết số dư. Bạn vẫn có thể nhập đáp án để chấm.",
+                "missing_question_numbers": "Chưa thấy số câu trong đề gốc. Dán nội dung có số câu và các phương án."}
+        status = 422 if str(error) == "missing_question_numbers" else 503
+        raise ApiError(status, str(error), text.get(str(error), "GPT-4o chưa tạo được đáp án. Kiểm tra cấu hình OpenAI và đề gốc.")) from error
 
 
 @router.post("/{cid}/proposal/approve")

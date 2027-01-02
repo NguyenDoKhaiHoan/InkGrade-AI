@@ -3,19 +3,79 @@
 import json
 from collections import defaultdict
 from math import fsum
+import re
 from uuid import uuid4
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.common.errors import ApiError, required
-from app.database.models import Exam, Student, Submission, now
+from app.database.models import ConversationFile, Exam, Student, Submission, now
 from app.modules.exams.router import get_exam
 from app.modules.grading.service import check_status, patch, total
 from app.modules.submissions.router import find as find_submission, history
 
 from . import service as svc
 from .schemas import RubricInput
+
+
+ANSWER_KEY_NAME = "inkgrade-answer-key.json"
+
+
+def save_answer_key(db, conversation, body):
+    text = re.sub(r"(?<=\d)[ \t]*[:.)=-]?[ \t]*(?=[A-D]\b)", ":", body.entries.upper())
+    answers = {}
+    for entry in re.split(r"[\s;,]+", text):
+        if not entry:
+            continue
+        match = re.fullmatch(r"([1-9]\d{0,2}):([A-D](?:/[A-D]){0,3})", entry)
+        if not match or match[1] in answers:
+            raise ApiError(422, "BAD_ANSWER_KEY", "Nhập mỗi số câu một lần theo mẫu 1:A 2:C 3:B.")
+        answers[match[1]] = "/".join(dict.fromkeys(match[2].split("/")))
+    if not answers:
+        raise ApiError(422, "BAD_ANSWER_KEY", "Nhập ít nhất một đáp án theo mẫu 1:A.")
+    data = json.dumps({"answers": answers, "points_per_question": float(body.points_per_question)}).encode("utf-8")
+    existing = db.scalar(select(ConversationFile).filter_by(
+        conversation_id=conversation.id, role="answer_key", file_name=ANSWER_KEY_NAME,
+    ).order_by(ConversationFile.id))
+    if existing:
+        existing.data, existing.size = data, len(data)
+    else:
+        db.add(ConversationFile(conversation_id=conversation.id, role="answer_key", file_name=ANSWER_KEY_NAME,
+                                media_type="application/json", size=len(data), data=data))
+
+
+def saved_answer_key(db, conversation):
+    file = db.scalar(select(ConversationFile).filter_by(
+        conversation_id=conversation.id, role="answer_key", file_name=ANSWER_KEY_NAME,
+    ).order_by(ConversationFile.id))
+    return json.loads(file.data) if file else None
+
+
+def numbered_choices(candidates, verified, key):
+    by_number = defaultdict(list)
+    for raw in candidates.values():
+        correction = verified.get(raw["candidate_id"])
+        if (correction or raw).get("kind" if correction else "question_type") != "multiple_choice":
+            continue
+        number = str(correction["question_number"] if correction else raw.get("question_id"))
+        if number in key["answers"]:
+            by_number[number].append((raw, correction))
+    points = key["points_per_question"]
+    specs = []
+    for number, option in sorted(key["answers"].items(), key=lambda item: int(item[0])):
+        regions = by_number[number]
+        confirmed = [item for item in regions if item[1]]
+        unique = confirmed or regions
+        raw, correction = unique[0] if len(unique) == 1 else (None, None)
+        criterion = {"id": "answer", "description": "Chọn đúng phương án.", "max_points": points}
+        specs.append({"id": number, "question_id": None, "number": int(number), "kind": "multiple_choice",
+                      "prompt": (raw or {}).get("question_text") or "", "maximum": points,
+                      "rubric": rubric_entry({"criteria": [criterion]}, number, option.split("/")),
+                      "raw": raw, "review": correction,
+                      "missing": "Có nhiều vùng cùng khớp câu. Hãy đối chiếu lại số câu." if regions
+                      else "OCR chưa ghép được vùng trả lời cho số câu này."})
+    return specs
 
 
 WRITING_RUBRIC = {
@@ -31,8 +91,9 @@ WRITING_RUBRIC = {
 
 
 def rubric_entry(rubric, identity, references=()):
-    return {"id": rubric.get("id", identity), "version": rubric.get("version", 1), "rubric": {
-        **rubric, "reference_answers": rubric.get("reference_answers", list(references)),
+    rubric_id, version = rubric.get("id", identity), rubric.get("version", 1)
+    return {"id": rubric_id, "version": version, "rubric": {
+        **rubric, "id": rubric_id, "version": version, "reference_answers": rubric.get("reference_answers", list(references)),
         "teacher_instructions": rubric.get("teacher_instructions", ""),
     }}
 
@@ -81,7 +142,7 @@ def needs_ocr_check(raw, review):
     return confidence is None or confidence < .8 or "missing_transcript" in " ".join(raw.get("review_reasons", []))
 
 
-def configuration(db, row, options):
+def configuration(db, row, options, answer_key=None):
     candidates = svc.candidates(row)
     verified = {answer["candidate_id"]: answer for answer in row.reviews}
     exam = db.get(Exam, row.exam_id) if row.exam_id else None
@@ -102,6 +163,9 @@ def configuration(db, row, options):
                           "raw": raw, "review": verified.get(raw["candidate_id"]) if raw else None,
                           "missing": "Có nhiều vùng cùng khớp câu. Hãy ghép lại vùng đúng." if regions else "Chưa ghép được vùng trả lời với câu trong bộ đề."})
         return specs, exam.title
+
+    if answer_key:
+        return numbered_choices(candidates, verified, answer_key), "Đáp án trắc nghiệm đã nhập"
 
     single_rubric = attached_rubric(db, row)
     use_preset = options["writing_rubric"] and single_rubric is None and len(candidates) == 1
@@ -148,7 +212,8 @@ def grade_row(spec, options, student_name):
         result = svc.assess_review(review, rubric, spec["prompt"], options["allow_openai"], student_name)
     except ValueError:
         return {**row, "feedback": "Đáp án của câu chưa đúng định dạng."}
-    return {**row, **{key: result.get(key) for key in ("feedback", "suggested_points", "provider", "model", "criteria", "uncertainty", "provider_error")},
+    return {**row, **{key: result.get(key) for key in ("feedback", "suggested_points", "provider", "model", "criteria",
+                                                     "uncertainty", "provider_error", "detected_errors", "suggested_improvements")},
             "check_ocr": not spec["review"] and needs_ocr_check(raw, review)}
 
 
@@ -156,7 +221,8 @@ def run(bind, cid, token, options):
     try:
         with Session(bind) as db:
             conversation = svc.current_job(db, cid, token)
-            specs, label = configuration(db, conversation, options)
+            answer_key = saved_answer_key(db, conversation) if not conversation.exam_id else None
+            specs, label = configuration(db, conversation, options, answer_key)
             submission = db.get(Submission, conversation.submission_id) if conversation.submission_id else None
             student = db.get(Student, submission.student_id) if submission and submission.student_id else None
             student_name = student.name if student else None
@@ -173,6 +239,7 @@ def run(bind, cid, token, options):
         ready = bool(rows) and len(scored) == len(rows)
         result = {"kind": "proposal", "assessment_id": uuid4().hex, "rows": rows, "label": label,
                   "suggested_points": round(fsum(row["suggested_points"] for row in scored), 2) if ready else None,
+                  "answer_key": answer_key,
                   "submission_version": version, "maximum": fsum(row["maximum"] or 0 for row in rows),
                   "candidate_id": None, "feedback": f"Đã đề xuất điểm cho {len(scored)}/{len(rows)} câu." if rows else
                   "Chưa tìm được vùng trả lời. Hãy khoanh vùng trên ảnh để đọc lại.", "criteria": []}

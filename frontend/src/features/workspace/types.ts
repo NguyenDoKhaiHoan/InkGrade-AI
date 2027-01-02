@@ -1,6 +1,7 @@
 export type Role = "submission" | "original" | "answer_key" | "rubric";
 export type Kind = "written" | "fill_blank" | "rewrite" | "multiple_choice" | "true_false";
 export type Mark = "A" | "B" | "C" | "D";
+export type SuggestedKey = { model: string; questions: { number: number; option: Mark | null; explanation: string }[] };
 export type AnswerState = "answered" | "blank" | "ambiguous" | "multiple_selected" | "unknown";
 
 export type Conversation = { id: string; title: string; state: string; exam_id: string | null;
@@ -28,9 +29,11 @@ export type Assessment = { assessment_id: string; candidate_id: string; rubric_v
   teacher_review?: { points: number; feedback: string; reviewed_at: string } };
 export type Proposal = {
   assessment_id: string; label: string; feedback: string; maximum: number; suggested_points: number | null;
+  answer_key?: { answers: Record<string, string>; points_per_question: number } | null;
   rows: { id: string; candidate_id: string | null; number: number; prompt: string; transcript: string;
     maximum: number | null; suggested_points: number | null; feedback: string; check_ocr: boolean;
     criteria: Assessment["criteria"]; uncertainty?: string | null;
+    detected_errors?: string[] | null; suggested_improvements?: string[] | null;
     rubric_snapshot?: { criteria: Pick<Criterion, "id" | "description" | "max_points">[] } | null }[];
   teacher_review?: { points: number; reviewed_at: string; saved_to_class: boolean };
 };

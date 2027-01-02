@@ -14,7 +14,7 @@ function start(candidate: Candidate, exam?: Exam): Correction {
     : candidate.question_type === "multiple_choice" ? "multiple_choice" : candidate.question_type === "true_false" ? "true_false"
     : raw && !Array.isArray(raw) && raw.kind === "inline_fill" ? "fill_blank" : "written";
   const detected = raw && !Array.isArray(raw) && /^\d{1,3}$/.test(raw.detected_question_number ?? "")
-    ? Number(raw.detected_question_number) : null;
+    ? Number(raw.detected_question_number) : /^\d{1,3}$/.test(candidate.question_id ?? "") ? Number(candidate.question_id) : null;
   return { candidate_id: candidate.candidate_id, question_id: stored?.id ?? null, question_number: stored?.number ?? (detected || null), kind,
     text: kind === "multiple_choice" ? "" : candidate.raw_recognized_answer ?? "",
     state: candidate.resolved_prediction.answer_state, selected: candidate.resolved_prediction.selected_options,

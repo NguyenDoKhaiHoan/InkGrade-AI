@@ -1,3 +1,4 @@
+from decimal import Decimal
 from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
@@ -43,6 +44,15 @@ class Process(ProposalOptions):
 
 class StartProposal(ProposalOptions):
     request_id: str = Field(min_length=8, max_length=80, pattern=r"^[a-zA-Z0-9_-]+$")
+
+
+class ScoreAnswerKey(StartProposal):
+    entries: str = Field(min_length=2, max_length=16000)
+    points_per_question: Decimal = Field(gt=0, le=100, decimal_places=2)
+
+
+class SuggestAnswerKey(Input):
+    original_text: str = Field(default="", max_length=30000)
 
 
 class ApproveProposal(Input):

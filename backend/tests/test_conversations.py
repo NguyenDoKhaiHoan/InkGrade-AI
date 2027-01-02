@@ -5,8 +5,10 @@ from types import SimpleNamespace
 import pytest
 from PIL import Image
 
+from app.integrations.nlp import openai_assessment
 from app.integrations.nlp.openai_assessment import Analysis, AnalysisUnavailable, analyze, validate_evidence
 from app.modules.conversations import service
+from app.modules.conversations import router as conversations
 from test_teacher_api import catalog, client, login, upload
 
 
@@ -62,6 +64,64 @@ def test_teacher_can_delete_a_sent_message_without_deleting_the_conversation(cli
     detail = body(client.get(url))
     assert detail["title"] == "Hội thoại mới"
     assert {item["id"] for item in detail["messages"]} == {item["id"] for item in before} - {target["id"]}
+
+
+def test_standalone_answer_key_uses_printed_numbers_and_keeps_partial_scores(client, monkeypatch):
+    cid = body(client.post("/api/conversations", json={}))["id"]
+    url = f"/api/conversations/{cid}"
+    body(client.post(url + "/files/submission", files={"file": ("scan.png", picture())}))
+    stub_proposal_ocr(monkeypatch, *[
+        {"candidate_id": cid, "question_id": number, "question_type": "multiple_choice",
+         "raw_prediction": [], "resolved_prediction": {"answer_state": "answered", "selected_options": [option]}}
+        for cid, number, option in [("unnumbered", None, "A"), ("second", "2", "C"), ("third", "3", "B")]
+    ])
+    body(client.post(url + "/process", json={"request_id": "choice-pages"}))
+    await_state(client, url, "OCR_REVIEW_REQUIRED")
+    suggest = url + "/proposal/suggest-answer-key"
+    assert client.post(suggest, json={}).status_code == 422
+    monkeypatch.setattr(conversations, "suggest_key", lambda text: {
+        "model": "gpt-4o", "questions": [{"number": 2, "option": "C", "explanation": "Matches the subject."}],
+    })
+    draft = body(client.post(suggest, json={"original_text": "Question 2: Choose the correct form."}))
+    assert draft["questions"][0]["option"] == "C"
+    assert body(client.get(url))["proposal"] is None
+    target = url + "/proposal/answer-key"
+    payload = {"entries": "1.A 2:B/C; 3 D", "points_per_question": "0.2", "request_id": "choice-key"}
+    assert client.put(target, json={**payload, "entries": "2:C 2:B"}).status_code == 422
+    body(client.put(target, json=payload))
+    await_state(client, url, "TEACHER_REVIEW_REQUIRED")
+    proposal = body(client.get(url))["proposal"]
+    assert proposal["answer_key"]["answers"] == {"1": "A", "2": "B/C", "3": "D"}
+    assert [item["suggested_points"] for item in proposal["rows"]] == [None, .2, 0]
+    assert proposal["suggested_points"] is None
+    assert client.post(url + "/proposal/approve", json={"assessment_id": proposal["assessment_id"]}).status_code == 409
+    body(client.post(url + "/proposal", json={"request_id": "choice-rerun"}))
+    await_state(client, url, "TEACHER_REVIEW_REQUIRED")
+    assert body(client.get(url))["proposal"]["answer_key"] == proposal["answer_key"]
+
+
+def test_gpt4o_answer_key_rejects_question_numbers_missing_from_the_original(monkeypatch):
+    def ask(data, instructions, schema, max_tokens, model):
+        assert model == "gpt-4o" and data["question_numbers"] == [3, 5]
+        output = schema.model_validate({"questions": [
+            {"number": 3, "option": "B", "explanation": "Correct verb form."},
+            {"number": 5, "option": None, "explanation": "Missing passage."},
+        ]})
+        return SimpleNamespace(output_parsed=output, model=model)
+
+    monkeypatch.setattr(openai_assessment, "request_analysis", ask)
+    original = "Question 3: Choose the correct verb.\nA. do B. does C. doing D. done\n5. Read the passage."
+    result = openai_assessment.suggest_key(original)
+    assert [question["option"] for question in result["questions"]] == ["B", None]
+
+    def hallucinates(*args, **kwargs):
+        return SimpleNamespace(output_parsed=openai_assessment.SuggestedKey.model_validate({
+            "questions": [{"number": 7, "option": "B", "explanation": "Unsupported question number."}]
+        }), model="gpt-4o")
+
+    monkeypatch.setattr(openai_assessment, "request_analysis", hallucinates)
+    with pytest.raises(AnalysisUnavailable, match="invalid_question_numbers"):
+        openai_assessment.suggest_key(original)
 
 
 def test_chat_grades_the_whole_submission_and_teacher_confirms_once(client, catalog, monkeypatch):

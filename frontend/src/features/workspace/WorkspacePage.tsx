@@ -6,7 +6,7 @@ import { useCatalog } from "../../stores/catalog";
 import { DocumentPanel } from "./DocumentPanel";
 import { ProposalCard } from "./ProposalCard";
 import { AssessmentCard, ReviewPanel, TeacherAssessment } from "./ReviewPanel";
-import { activeStates, numberLabel, roles, states, type Attachment, type Candidate, type Conversation, type Detail, type Progress, type Role } from "./types";
+import { activeStates, numberLabel, roles, states, type Attachment, type Candidate, type Conversation, type Detail, type Progress, type Role, type SuggestedKey } from "./types";
 import "./workspace.css";
 
 const root = "/conversations";
@@ -65,6 +65,8 @@ export function WorkspacePage() {
     writing_rubric: !exam && writingRubric, writing_prompt: !exam ? writingPrompt : "" };
   const pages = current?.raw_result?.pages ?? [];
   const candidates = pages.flatMap(page => page.questions.map((candidate, index) => ({ candidate, index, page: page.page_number })));
+  const canUseAnswerKey = !current?.exam_id && !current?.submission_id && candidates.length > 0 &&
+    candidates.every(({ candidate }) => candidate.question_type === "multiple_choice");
   const chosen = candidates.find(({ candidate }) => candidate.candidate_id === selected) ?? candidates[0];
   const key = chosen?.candidate.candidate_id;
   const review = current?.reviews.find(item => item.candidate_id === key);
@@ -334,6 +336,14 @@ export function WorkspacePage() {
           {current?.proposal && <ProposalCard key={current.proposal.assessment_id} proposal={current.proposal}
             students={students.filter(item => item.classroomId === exam?.classroomId)}
             needsStudent={Boolean(current.student_required)} linked={Boolean(current.submission_id)} busy={working || active}
+            onSaveKey={canUseAnswerKey ? (entries, points) => void perform(async () => {
+                await http.put(`${base}/proposal/answer-key`, { json: { entries, points_per_question: points,
+                  request_id: crypto.randomUUID(), ...proposalOptions } });
+                await load(); await updateHistory();
+              }) : undefined}
+            onSuggestKey={canUseAnswerKey && canUseOpenAI ? originalText => http.post<SuggestedKey>(
+              `${base}/proposal/suggest-answer-key`, { json: { original_text: originalText } },
+            ) : undefined}
             onSelect={id => { setContextOpen(true); setSelected(id); }}
             onApprove={(checkedRows, studentId) => void perform(async () => {
               await http.post(`${base}/proposal/approve`, { json: { assessment_id: current.proposal?.assessment_id,
