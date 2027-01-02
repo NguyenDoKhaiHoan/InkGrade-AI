@@ -53,6 +53,8 @@
 .ws-message.ws-teacher { background: var(--ws-wash); margin-left: min(8%,1.75rem); }
 .ws-message header { display:flex; align-items:center; justify-content:space-between; margin-bottom:.3rem; font-size:.85rem; }
 .ws-message header button { min-height: 2rem; padding:.17rem .4rem; border-color:transparent; }
+.ws-message-actions { display:flex; align-items:center; gap:.25rem; }
+.ws-message-actions .ws-danger { min-width:2rem; font-size:1.05rem; }
 .ws-message-text { white-space: pre-wrap; }
 .ws-message-text + .ws-message-text { margin-top:.45rem; }
 .ws-composer { display:grid; gap:.5rem; padding:.7rem; margin:.65rem; }

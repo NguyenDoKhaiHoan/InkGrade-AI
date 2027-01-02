@@ -41,6 +41,33 @@ async function enterRubric(page: Page, description: string, reference = "") {
   await expect(page.getByRole("heading", { name: "Nhận xét tham khảo" })).toBeVisible();
 }
 
+test("workspace gửi bằng Enter và xóa tin nhắn đã gửi", async ({ page }) => {
+  test.skip(!credentials, "Requires a local backend and teacher account");
+  await login(page);
+  const editor = page.getByLabel("Tin nhắn cho InkGrade");
+  await editor.fill("Dòng một kiểm tra phím tắt");
+  await editor.dispatchEvent("keydown", { key: "Enter", isComposing: true });
+  await editor.press("Shift+Enter");
+  await page.keyboard.insertText("Dòng hai");
+  await expect(editor).toHaveValue("Dòng một kiểm tra phím tắt\nDòng hai");
+  await expect(page).toHaveURL(/\/workspace$/);
+  await editor.press("Enter");
+
+  const sent = page.locator("article.ws-teacher").filter({ hasText: "Dòng một kiểm tra phím tắt" });
+  await expect(sent).toBeVisible();
+  await expect(editor).toHaveValue("");
+  await sent.getByRole("button", { name: "Xóa tin nhắn" }).click();
+  await expect(sent).toHaveCount(0);
+  await expect(page.getByText("Đã xóa tin nhắn.", { exact: true })).toBeVisible();
+  await page.reload();
+  await expect(page.getByText("Hội thoại mới", { exact: true }).first()).toBeVisible();
+  await expect(sent).toHaveCount(0);
+
+  await page.getByRole("button", { name: "Xóa hội thoại", exact: true }).click();
+  await page.getByRole("alertdialog").getByRole("button", { name: "Xóa", exact: true }).click();
+  await expect(page).toHaveURL(/\/workspace$/);
+});
+
 test("workspace nhận ảnh thật, lưu bản chép, rubric và đánh giá độc lập", async ({ page }) => {
   test.skip(!credentials || !sample, "Requires a local backend and permitted sample image");
   test.setTimeout(420000);

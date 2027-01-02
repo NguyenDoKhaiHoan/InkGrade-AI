@@ -41,6 +41,29 @@ def stub_proposal_ocr(monkeypatch, *questions):
     })
 
 
+def test_teacher_can_delete_a_sent_message_without_deleting_the_conversation(client):
+    first = "Nội dung đã gửi"
+    cid = body(client.post("/api/conversations", json={"title": first}))["id"]
+    url = f"/api/conversations/{cid}"
+    body(client.post(url + "/messages", json={"content": first}))
+    body(client.post(url + "/messages", json={"content": "Tin nhắn giữ lại"}))
+    before = body(client.get(url))["messages"]
+    target = next(item for item in before if item["content"] == first)
+    reply = next(item for item in before if item["role"] == "assistant")
+    assert client.delete(url + "/messages/" + reply["id"]).status_code == 404
+
+    other_cid = body(client.post("/api/conversations", json={}))["id"]
+    assert client.delete(f"/api/conversations/{other_cid}/messages/" + target["id"]).status_code == 404
+    login(client, "binh")
+    assert client.delete(url + "/messages/" + target["id"]).status_code == 404
+    login(client)
+
+    assert client.delete(url + "/messages/" + target["id"]).status_code == 204
+    detail = body(client.get(url))
+    assert detail["title"] == "Hội thoại mới"
+    assert {item["id"] for item in detail["messages"]} == {item["id"] for item in before} - {target["id"]}
+
+
 def test_chat_grades_the_whole_submission_and_teacher_confirms_once(client, catalog, monkeypatch):
     classroom, students, exam = catalog
     paper = upload(client, exam)

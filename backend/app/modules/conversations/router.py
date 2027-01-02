@@ -14,7 +14,7 @@ from starlette.datastructures import UploadFile
 from starlette.formparsers import MultiPartException, MultiPartParser
 
 from app.common.errors import ApiError, required
-from app.database.models import Classroom, Conversation, ConversationFile, Exam, Submission, now
+from app.database.models import Classroom, Conversation, ConversationFile, ConversationMessage, Exam, Submission, now
 from app.database.session import Db
 from app.integrations.computer_vision import routes as cv
 from app.integrations.nlp.openai_assessment import openai_status
@@ -439,6 +439,18 @@ def teacher_review(cid: str, body: TeacherReview, db: Db, auth: Auth):
     svc.message(db, row, "teacher", "teacher_review", body.feedback, {"assessment_id": body.assessment_id, **review})
     db.commit()
     return row.assessment
+
+
+@router.delete("/{cid}/messages/{message_id}", status_code=204)
+def delete_message(cid: str, message_id: str, db: Db, auth: Auth):
+    row = svc.owned(db, auth, cid, lock=True)
+    item = required(db.scalar(select(ConversationMessage).filter_by(
+        id=message_id, conversation_id=row.id, role="teacher", kind="chat",
+    )))
+    if row.title == item.content[:120]:
+        row.title = "Hội thoại mới"
+    db.delete(item)
+    db.commit()
 
 
 @router.post("/{cid}/messages", status_code=201)

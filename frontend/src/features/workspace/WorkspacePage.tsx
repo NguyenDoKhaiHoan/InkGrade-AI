@@ -218,15 +218,27 @@ export function WorkspacePage() {
 
   function submit(event: FormEvent) {
     event.preventDefault();
-    if (working || (!message.trim() && !files.length)) return;
+    const draft = message;
+    const content = draft.trim();
+    if (working || (!content && !files.length)) return;
     void perform(async () => {
-      const id = await ensureConversation(message.trim());
+      const id = await ensureConversation(content);
       const target = await flushFiles(id);
-      if (message.trim()) {
-        await http.post(`${target}/messages`, { json: { content: message.trim(), candidate_id: selected || null, mode, ...proposalOptions } });
-        setMessage("");
+      if (content) {
+        await http.post(`${target}/messages`, { json: { content, candidate_id: selected || null, mode, ...proposalOptions } });
+        setMessage(currentDraft => currentDraft === draft ? "" : currentDraft);
       }
       await load(id); await updateHistory();
+    });
+  }
+
+  function removeMessage(id: string) {
+    void perform(async () => {
+      await http.delete(`${base}/messages/${encodeURIComponent(id)}`);
+      await load();
+      await updateHistory();
+      setNotice("Đã xóa tin nhắn.");
+      composer.current?.focus();
     });
   }
 
@@ -305,7 +317,11 @@ export function WorkspacePage() {
           </div>}
           {current?.messages.map(item => <article key={item.id} className={`ws-message ws-${item.role}`}>
             <header><strong>{item.role === "teacher" ? "Giáo viên" : "InkGrade"}</strong>
-              <button type="button" aria-label="Sao chép tin nhắn" onClick={() => void navigator.clipboard.writeText(item.content).then(() => setNotice("Đã sao chép tin nhắn.")).catch(() => setError("Không truy cập được bảng sao chép."))}>Sao chép</button>
+              <div className="ws-message-actions">
+                <button type="button" aria-label="Sao chép tin nhắn" onClick={() => void navigator.clipboard.writeText(item.content).then(() => setNotice("Đã sao chép tin nhắn.")).catch(() => setError("Không truy cập được bảng sao chép."))}>Sao chép</button>
+                {item.role === "teacher" && item.kind === "chat" && <button type="button" className="ws-danger"
+                  aria-label="Xóa tin nhắn" title="Xóa tin nhắn" disabled={working} onClick={() => removeMessage(item.id)}>×</button>}
+              </div>
             </header><MessageText text={item.content} />
           </article>)}
           {current?.proposal && <ProposalCard key={current.proposal.assessment_id} proposal={current.proposal}
@@ -343,7 +359,14 @@ export function WorkspacePage() {
               {Object.entries(roles).map(([role,label]) => <option key={role} value={role}>{label}</option>)}
             </select><button type="button" aria-label={`Bỏ ${entry.file.name}`} disabled={working} onClick={() => setFiles(old => old.filter(file => file.id !== entry.id))}>×</button>
           </li>)}</ul>}
-          <textarea ref={composer} aria-label="Tin nhắn cho InkGrade" placeholder="Nhận diện và chấm bài này…" rows={2} maxLength={2000} value={message} onChange={event => setMessage(event.target.value)} />
+          <textarea ref={composer} aria-label="Tin nhắn cho InkGrade" aria-describedby="ws-compose-shortcuts"
+            placeholder="Nhận diện và chấm bài này…" rows={2} maxLength={2000} value={message}
+            onChange={event => setMessage(event.target.value)} onKeyDown={event => {
+              if (event.key !== "Enter" || event.shiftKey || event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return;
+              event.preventDefault();
+              if (!event.repeat) event.currentTarget.form?.requestSubmit();
+            }} />
+          <small id="ws-compose-shortcuts">Enter để gửi · Shift+Enter để xuống dòng</small>
           <details className="ws-grade-settings">
             <summary>Tùy chọn chấm{!exam && writingRubric ? " · Rubric viết tiếng Anh / 10" : ""}</summary>
             {!exam && <>
