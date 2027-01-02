@@ -4,8 +4,10 @@ from itertools import product
 import cv2
 import numpy as np
 
+from .schema import iou
 
-REVISION = "unpaired-circle-v3"
+
+REVISION = "unpaired-circle-v4"
 MIN_ARC_SCORE = .15
 MIN_SCORE_GAP = .04
 MULTIPLE_ARC_SCORE = .20
@@ -102,7 +104,9 @@ def resolve_unpaired_circle(options, *, identified, classifier_rows, expanded_se
     minimum_score = MULTIPLE_ARC_SCORE if expanded_search else MIN_ARC_SCORE
     if lead < minimum_score:
         return "unknown", [], "insufficient_visible_circle_evidence"
-    if next_score >= MULTIPLE_ARC_SCORE or lead-next_score < MIN_SCORE_GAP:
+    same_mark = (next_score >= MIN_ARC_SCORE and
+                 iou(options[best]["bbox_xyxy"], options[runner]["bbox_xyxy"]) >= .45)
+    if same_mark or next_score >= MULTIPLE_ARC_SCORE or lead-next_score < MIN_SCORE_GAP:
         return "ambiguous", [best, runner], "competing_visible_circle_evidence"
     classifier = next((row["probabilities"] for row in classifier_rows if row["label"] == best), None)
     if classifier and classifier["crossed_out"] >= .70:

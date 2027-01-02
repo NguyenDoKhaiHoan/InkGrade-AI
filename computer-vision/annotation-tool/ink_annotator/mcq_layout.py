@@ -32,10 +32,30 @@ class TextLine:
     box: tuple
     text: str
     characters: tuple = ()
+    quadrilateral: tuple = ()
 
     @property
     def height(self):
         return self.box[3] - self.box[1]
+
+    def center_at(self, x):
+        if not self.quadrilateral:
+            return (self.box[1]+self.box[3])/2
+        _, top, _, bottom = self.horizontal_slice(x, x)
+        return (top+bottom)/2
+
+    def horizontal_slice(self, left, right):
+        if not self.quadrilateral:
+            return left, self.box[1], right, self.box[3]
+        tl, tr, br, bl = self.quadrilateral
+
+        def interpolate(start, end, x):
+            fraction = min(1., max(0., (x-start[0])/max(1., end[0]-start[0])))
+            return start[1]+fraction*(end[1]-start[1])
+
+        top = min(interpolate(tl, tr, left), interpolate(tl, tr, right))
+        bottom = max(interpolate(bl, br, left), interpolate(bl, br, right))
+        return left, top, right, bottom
 
     def part(self, start, stop):
         keys = [self.characters[i] for i in range(start, stop)

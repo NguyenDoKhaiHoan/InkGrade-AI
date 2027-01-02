@@ -30,12 +30,17 @@ def printed_view(image):
     return cv2.cvtColor(resized, cv2.COLOR_GRAY2BGR), (resized.shape[1]/gray.shape[1], resized.shape[0]/gray.shape[0])
 
 
-def ocr_view(service, image):
+def ocr_view(service, image, *, straighten=False):
     view, (sx, sy) = printed_view(image)
     def back(box):
         return [value/(sx if index % 2 == 0 else sy) for index, value in enumerate(box)]
-    return [{"box": back(line.box), "text": line.text, "characters": [back(b) if b else None for b in line.characters]}
-            for line in paddle_lines(service, view)]
+    records = []
+    for line in paddle_lines(service, view, straighten=straighten):
+        record = {"box": back(line.box), "text": line.text, "characters": [back(b) if b else None for b in line.characters]}
+        if line.quadrilateral:
+            record["quadrilateral"] = [back(point) for point in line.quadrilateral]
+        records.append(record)
+    return records
 
 
 def run(args):

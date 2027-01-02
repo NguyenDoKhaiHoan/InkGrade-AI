@@ -11,6 +11,34 @@ from app.integrations.computer_vision import routes
 from app.main import app
 
 
+def test_printed_ocr_straightens_slanted_line_and_preserves_page_coordinates():
+    mcq = pytest.importorskip("ink_annotator.multiple_choice")
+    schema = pytest.importorskip("ink_annotator.schema")
+    cv2 = pytest.importorskip("cv2")
+    np = pytest.importorskip("numpy")
+    image = np.full((110, 210, 3), 255, dtype=np.uint8)
+    cv2.line(image, (21, 55), (182, 30), (0, 0, 0), 2)
+    slanted = schema.Box(0, (20, 22, 184, 64), polygon=[[20, 46], [184, 22], [184, 40], [20, 64]])
+    straight = schema.Box(0, (25, 77, 180, 95), polygon=[[25, 77], [180, 77], [180, 95], [25, 95]])
+    detector = SimpleNamespace(text_regions=lambda _: [straight, slanted])
+
+    def read(crops):
+        slanted_chip, straight_chip = crops
+        assert slanted_chip.shape[0] == 18
+        assert np.count_nonzero(slanted_chip[8:11, :, 0] < 100) > 140
+        assert np.array_equal(straight_chip, image[77:95, 25:180])
+        return ["Question 21:", "A. answer"]
+
+    recognizer = SimpleNamespace(recognize_crops=read)
+    service = SimpleNamespace(inference_lock=nullcontext(), pipeline=SimpleNamespace(
+        paddle_detector=detector, paddle_recognizer=recognizer))
+
+    lines = mcq.paddle_lines(service, image, straighten=True)
+
+    assert [(line.box, line.text) for line in lines] == [
+        (slanted.xyxy, "Question 21:"), (straight.xyxy, "A. answer")]
+
+
 def test_unpaired_mcq_keeps_split_question_headings_and_option_only_prefixes():
     layout = pytest.importorskip("ink_annotator.layout_parser_v2")
     rows = [
@@ -29,6 +57,67 @@ def test_unpaired_mcq_keeps_split_question_headings_and_option_only_prefixes():
     assert parsed[0]["text"] == "Which word best fits the sentence?"
     assert set(option["label"] for option in parsed[0]["options"]) == set("ABCD")
     assert set(option["label"] for option in parsed[1]["options"]) == set("ABCD")
+
+
+def test_unpaired_mcq_groups_slanted_options_under_their_printed_question():
+    layout = pytest.importorskip("ink_annotator.layout_parser_v2")
+
+    def line(text, x, y, width, rise):
+        right = x+width
+        corners = ((x, y), (right, y+rise), (right, y+rise+16), (x, y+16))
+        return layout.TextLine((x, min(y, y+rise), right, max(y, y+rise)+16), text, quadrilateral=corners)
+
+    rows = [
+        line("Question 16: Choose the correct word.", 40, 50, 350, -19),
+        line("Question 17: Choose the correct word.", 40, 88, 350, -19),
+        line("A. first", 50, 107, 62, -3),
+        line("B. second", 180, 100, 62, -3),
+        line("C. third", 310, 93, 62, -3),
+        line("D. fourth", 440, 86, 62, -3),
+        line("Question 18: Choose the correct word.", 40, 126, 350, -19),
+    ]
+
+    questions = layout.parse_layout(rows, 600, 240, unpaired_review=True)["questions"]
+
+    assert [q["question_id"] for q in questions] == ["16", "17", "18"]
+    assert [{o["label"] for o in q["options"]} for q in questions] == [set(), set("ABCD"), set()]
+
+
+@pytest.mark.parametrize("readings,expected", [
+    (["B. bridge", "B.", "B", ""], set("ABCD")),
+    (["B. bridge", "D.", "B", ""], set("ACD")),
+])
+def test_unpaired_mcq_rechecks_a_missing_stacked_option_label(readings, expected):
+    layout = pytest.importorskip("ink_annotator.layout_parser_v2")
+    focused = pytest.importorskip("ink_annotator.mcq_focused_ocr")
+    np = pytest.importorskip("numpy")
+    rows = [
+        layout.TextLine((20, 20, 250, 36), "Question 16: Pick an answer."),
+        layout.TextLine((35, 42, 100, 58), "A. hill"),
+        layout.TextLine((35, 62, 100, 78), "Bbridge"),
+        layout.TextLine((35, 82, 100, 98), "C. river"),
+        layout.TextLine((35, 102, 100, 118), "D. road"),
+        layout.TextLine((20, 128, 250, 144), "Question 17: Pick an answer."),
+    ]
+    parsed = layout.parse_layout(rows, 300, 180, unpaired_review=True)
+    image = np.full((180, 300, 3), 255, dtype=np.uint8)
+
+    focused.retry_missing_labels(image, rows, parsed, lambda _: readings, layout.LayoutConfig())
+
+    assert {o["label"] for o in parsed["questions"][0]["options"]} == expected
+
+
+def test_unpaired_mcq_reviews_one_circle_fit_to_two_neighboring_labels():
+    marks = pytest.importorskip("ink_annotator.unpaired_circle_marks")
+    evidence = {
+        "A": {"score": .12, "bbox_xyxy": [48, 164, 76, 193]},
+        "B": {"score": .11, "bbox_xyxy": [45, 180, 72, 204]},
+        "C": {"score": .18, "bbox_xyxy": [45, 193, 78, 222]},
+        "D": {"score": .25, "bbox_xyxy": [45, 199, 72, 229]},
+    }
+
+    assert marks.resolve_unpaired_circle(evidence, identified=True, classifier_rows=[]) == (
+        "ambiguous", ["D", "C"], "competing_visible_circle_evidence")
 
 
 def test_ruled_essay_excludes_the_dark_page_edge_from_short_line_crops():

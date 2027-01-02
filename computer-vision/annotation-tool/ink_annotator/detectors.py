@@ -117,12 +117,24 @@ class PaddleDetector:
         if self.side_limit < 32:
             raise ValueError("PaddleOCR limit_side_len must be at least 32")
 
-    def __call__(self, image):
+    def _regions(self, image, *, include_polygons=False):
         results = self.engine.run(lambda model, _: list(model.predict(
             image, box_thresh=self.floor, limit_side_len=self.side_limit, limit_type="max",
         )))
-        return [suggestion(self.target, polygon_box(polygon), "paddleocr", float(score))
-                for result in results for polygon, score in zip(result["dt_polys"], result["dt_scores"])]
+        regions = []
+        for result in results:
+            for polygon, score in zip(result["dt_polys"], result["dt_scores"], strict=True):
+                region = suggestion(self.target, polygon_box(polygon), "paddleocr", float(score))
+                if include_polygons:
+                    region.polygon = np.asarray(polygon).tolist()
+                regions.append(region)
+        return regions
+
+    def __call__(self, image):
+        return self._regions(image)
+
+    def text_regions(self, image):
+        return self._regions(image, include_polygons=True)
 
 
 class CraftDetector:

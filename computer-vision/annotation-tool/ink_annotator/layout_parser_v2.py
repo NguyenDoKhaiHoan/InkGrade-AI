@@ -40,7 +40,8 @@ class LayoutConfig:
 
 
 def line_record(row):
-    return TextLine(tuple(row["box"]), row["text"], tuple(tuple(b) if b else None for b in row.get("characters", ())))
+    return TextLine(tuple(row["box"]), row["text"], tuple(tuple(b) if b else None for b in row.get("characters", ())),
+                    tuple(map(tuple, row.get("quadrilateral", ()))))
 
 
 def _number(line, cfg, *, unpaired_review=False):
@@ -134,7 +135,9 @@ def _options(line, start, gray, cfg):
         else:
             x, y, r, b = whole
             lx = min(r, x+min(1.38*(b-y), (r-x)*max(.23, min(.72, (hi-lo)/max(1, end-lo)))))
-            label_box = (x, y, lx, b)
+            local = line.horizontal_slice(x, lx)
+            # The line envelope can overlap the next option on a slanted, long line.
+            label_box = local if b-y > 1.25*(local[3]-local[1]) else (x, y, lx, b)
         result.append({"label": label, "text": text[hi:end].strip(), "bbox": whole, "label_bbox": label_box,
                        "label_geometry": "glyph" if line.characters else "ink_gap" if spans else "estimated_prefix",
                        "label_origin": origin})
@@ -180,9 +183,37 @@ def _attach_underlined_labels(rows, questions, borders, typical):
         question["option_style"] = "underlined_error_choices"
 
 
+def _local_slopes(rows, typical):
+    slopes = []
+    for row in rows:
+        x, _, r, _ = row.box
+        if row.quadrilateral and r-x >= 7*typical:
+            y = row.center_at(x)
+            slope = (row.center_at(r)-y)/(r-x)
+            if abs(slope) <= .16:
+                slopes.append((y, slope))
+    return slopes
+
+
+def _angled_option_target(row, item, questions, slopes, typical):
+    x = item["label_bbox"][0]
+    y = row.center_at(x)
+    local = sorted((abs(y-height), slope) for height, slope in slopes if abs(y-height) <= 6*typical)[:5]
+    slope = median(value for _, value in local) if local else 0.
+    eligible = []
+    for question in questions:
+        title = question["_line"]
+        left = title.box[0]
+        distance = y-title.center_at(left)-slope*(x-left)
+        if distance >= .18*typical:
+            eligible.append(question)
+    return eligible[-1] if eligible else None
+
+
 def parse_layout(lines, width, height, *, gray=None, config=LayoutConfig(), unpaired_review=False):
     """Use only observed lines. Missing question numbers and option labels stay missing."""
-    rows = sorted((TextLine(row.box, row.text if row.characters else unicodedata.normalize("NFC", row.text), row.characters) for row in lines
+    rows = sorted((TextLine(row.box, row.text if row.characters else unicodedata.normalize("NFC", row.text),
+                            row.characters, row.quadrilateral) for row in lines
                    if row.text.strip() and _valid_box(row.box, width, height) and row.height >= 2),
                   key=lambda row: (row.box[1], row.box[0]))
     if not rows:
@@ -224,6 +255,7 @@ def parse_layout(lines, width, height, *, gray=None, config=LayoutConfig(), unpa
     orphans = []
     previous_options = []
     unresolved_fragments = []
+    slopes = _local_slopes(rows, typical) if unpaired_review else []
     for row in rows:
         anchor = by_line.get(id(row))
         start = anchor["_start"] if anchor else 0
@@ -244,10 +276,18 @@ def parse_layout(lines, width, height, *, gray=None, config=LayoutConfig(), unpa
                     if source.box[2] + .1*typical <= item["bbox"][0] and distance <= .65*typical:
                         if _options(source, candidate["_start"], None, config):
                             same_band.append(candidate)
-            hits = [q for q in grouped.get(col, []) if q["_line"].box[1] <= top+.65*typical]
             inline = same_band[0] if len(same_band) == 1 else None
-            target = anchor if anchor and anchor["column"] == col else inline or (hits[-1] if hits else None)
-            if target is None or target is not anchor and target is not inline and top < target["_line"].box[1]+.40*typical:
+            column_questions = grouped.get(col, [])
+            if anchor and anchor["column"] == col:
+                target = anchor
+            elif inline:
+                target = inline
+            elif row.quadrilateral and slopes:
+                target = _angled_option_target(row, item, column_questions, slopes, typical)
+            else:
+                hits = [q for q in column_questions if q["_line"].box[1] <= top+.65*typical]
+                target = hits[-1] if hits and top >= hits[-1]["_line"].box[1]+.40*typical else None
+            if target is None:
                 orphans.append(item)
             else:
                 target["options"].append(item)

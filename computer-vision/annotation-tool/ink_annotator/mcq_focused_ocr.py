@@ -11,7 +11,7 @@ from .layout_parser_v2 import LABELS, QUESTION_WITHOUT_NUMBER, _box, _options
 from .mcq_layout import TextLine
 
 
-_NUMBER = re.compile(r"^\s*(?:questions?|questio|câu|cau|q)\s*([1-9]\d{0,2})\s*[:.)-]", re.I)
+_NUMBER = re.compile(r"^\s*(?:questions?|questio|queston|qustion|câu|cau|q)\s*([1-9]\d{0,2})\s*(?:[:;.)-]|$)", re.I)
 _OPTION = re.compile(r"^\s*\(?([A-D])(?:[.):]|\s*$)", re.I)
 _MAX_JOBS = 16
 
@@ -53,23 +53,41 @@ def _number_line(question, lines, anchors, typical):
 def _option_line(question, lines, questions, typical):
     options = question["options"]
     missing = set(LABELS)-{item["label"] for item in options}
-    if len(options) != 3 or len(missing) != 1:
+    if len(options) != 3 or len(missing) != 1 or question.get("option_style"):
         return None
     label, = missing
-    centers = [_mid_y(item["label_bbox"]) for item in options]
-    y = median(centers)
-    if max(centers)-min(centers) > .8*typical:
-        return None
+    positions = sorted((LABELS.index(item["label"]), item["label_bbox"][0], _mid_y(item["label_bbox"]))
+                       for item in options)
+    first, last = positions[0], positions[-1]
+    step_x = (last[1]-first[1])/(last[0]-first[0])
+    step_y = (last[2]-first[2])/(last[0]-first[0])
+    y = median(item[2] for item in positions)
     peers = [item["label_bbox"] for other in questions if other["column"] == question["column"]
              for item in other["options"] if item["label"] == label and
              abs(_mid_y(item["label_bbox"])-y) < 9*typical]
-    if len(peers) < 2:
+    offset = LABELS.index(label)-first[0]
+    inline = step_x >= 2*typical and abs(step_y) <= .40*typical
+    vertical = abs(step_x) <= .30*typical and .58*typical <= step_y <= 2.2*typical
+    if (inline or vertical) and all(
+            abs(x-first[1]-(i-first[0])*step_x) <= .55*typical and
+            abs(cy-first[2]-(i-first[0])*step_y) <= .42*typical for i, x, cy in positions):
+        x = first[1]+offset*step_x
+        y = first[2]+offset*step_y
+    elif max(p[2] for p in positions)-min(p[2] for p in positions) <= .8*typical and len(peers) >= 2:
+        x = median(box[0] for box in peers)
+    else:
         return None
-    x = median(box[0] for box in peers)
+
+    def candidate(row):
+        text = row.text.strip()
+        return (text and not _OPTION.match(text) and
+                (text.startswith(label) or not text[0].isalnum()) and
+                not any(abs(row.box[0]-p[1]) <= .7*typical and
+                        abs(row.center_at(row.box[0])-p[2]) <= .55*typical for p in positions))
+
     matched = [row for row in lines if abs(row.box[0]-x) <= .75*typical and
-               abs(_mid_y(row.box)-y) <= .60*typical and row.box[2]-row.box[0] > typical and
-               not _OPTION.match(row.text) and re.match(r"^\s*[^\w\s]+\s*\w", row.text) and
-               all(abs(row.box[0]-item["bbox"][0]) > .75*typical for item in options)]
+               abs(row.center_at(row.box[0])-y) <= .60*typical and
+               row.box[2]-row.box[0] > typical and candidate(row)]
     return (matched[0], label) if len(matched) == 1 else None
 
 
@@ -101,6 +119,7 @@ def _variants(region, gray, flat, number_width):
         return [("raw_prefix", _crop(gray, short)), ("raw_wide_prefix", _crop(gray, long)),
                 ("contrast_prefix", _crop(flat, long, threshold=135))]
     return [("contrast_option", _crop(flat, (x, y, r, b), threshold=100)),
+            ("raw_glyph", _crop(gray, (x, y+.08*h, min(r, x+1.25*h), b))),
             ("tight_glyph", _crop(flat, (x, y+.18*h, x+.97*h, b))),
             ("tight_glyph_lower", _crop(flat, (x, y+.33*h, x+.97*h, b)))]
 
@@ -172,14 +191,18 @@ def retry_missing_labels(image, lines, layout, read_crops, config):
             result = _read_token(_OPTION, texts.values())
             if result != job.missing_label:
                 continue
-            body = re.sub(r"^\s*[^\w\s]+\s*", "", job.line.text)
-            option = _options(TextLine(job.line.box, f"{result}. {body}"), 0, None, config)[0]
+            body = re.sub(rf"^\s*(?:{result}|[^\w\s]+)\s*", "", job.line.text)
+            if not re.search(r"\w", body):
+                continue
+            option = _options(TextLine(job.line.box, f"{result}. {body}", quadrilateral=job.line.quadrilateral),
+                              0, None, config)[0]
             option["bbox"] = _box(option["bbox"], width, height, pad=config.pad_y)
             box = _box(option["label_bbox"], width, height, pad=config.pad_y)
-            top = median(item["label_bbox"][1] for item in question["options"])
-            bottom = median(item["label_bbox"][3] for item in question["options"])
-            box[1] = max(box[1], top-.14*typical)
-            box[3] = min(box[3], bottom+.14*typical)
+            same_row = [item["label_bbox"] for item in question["options"]
+                        if abs(_mid_y(item["label_bbox"])-_mid_y(box)) <= .60*typical]
+            if same_row:
+                box[1] = max(box[1], median(b[1] for b in same_row)-.14*typical)
+                box[3] = min(box[3], median(b[3] for b in same_row)+.14*typical)
             if box[3] <= box[1]:
                 continue
             option.update(label_bbox=box, label_origin="focused_printed_ocr")

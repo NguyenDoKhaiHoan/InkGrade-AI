@@ -10,9 +10,10 @@ import numpy as np
 import pymupdf
 
 from .exam_matching import quality_warnings
+from .imaging import perspective
 from .mcq_layout import LABELS, TextLine, build_layout, merge_boxes, metadata
 from .mcq_marks import MARK_KIND, STATES, answer_state, assign_marks, ink_evidence, note_regions
-from .ocr_pipeline import candidates, load_image, map_to_original, reading_order
+from .ocr_pipeline import candidates, clip_box, load_image, map_to_original, reading_order
 from .recognition import crop
 from .schema import inside
 
@@ -52,15 +53,45 @@ def pdf_lines(data, number, image_shape):
         return result
 
 
-def paddle_lines(service, image):
+def _line_corners(polygon):
+    if polygon is None:
+        return ()
+    points = np.asarray(polygon, dtype=np.float32)
+    if points.shape == (4, 2) and np.isfinite(points).all():
+        left, right = np.split(points[np.argsort(points[:, 0])], 2)
+        tl, bl = left[np.argsort(left[:, 1])]
+        tr, br = right[np.argsort(right[:, 1])]
+        corners = np.float32([tl, tr, br, bl])
+        if cv2.isContourConvex(corners):
+            return tuple(map(tuple, corners.tolist()))
+    return ()
+
+
+def _printed_line_crop(image, box, corners):
+    if corners:
+        tl, tr, br, bl = np.asarray(corners, dtype=np.float32)
+        width = max(np.linalg.norm(tr-tl), np.linalg.norm(br-bl))
+        height = max(np.linalg.norm(bl-tl), np.linalg.norm(br-tr))
+        skew = max(abs(tl[1]-tr[1]), abs(bl[1]-br[1]))
+        if height >= 2 and width >= 2.5*height and skew >= .16*height:
+            corrected, _ = perspective(image, corners)
+            return corrected
+    return crop(image, box)
+
+
+def paddle_lines(service, image, *, straighten=False):
     pipeline = service.pipeline
     if pipeline.paddle_detector is None or pipeline.paddle_recognizer is None:
         raise ValueError("PaddleOCR detection and recognition are required for raster MCQ layout.")
     with service.inference_lock:
-        proposals = reading_order(candidates(pipeline.paddle_detector(image), "paddle_detection", image.shape))
-        regions = [crop(image, line.box) for line in proposals]
+        detect = getattr(pipeline.paddle_detector, "text_regions", None) if straighten else None
+        detected = detect(image) if detect else pipeline.paddle_detector(image)
+        polygons = {clip_box(item.xyxy, image.shape): _line_corners(item.polygon) for item in detected} if detect else {}
+        proposals = reading_order(candidates(detected, "paddle_detection", image.shape))
+        regions = [_printed_line_crop(image, line.box, polygons.get(line.box, ())) for line in proposals]
         strings = pipeline.paddle_recognizer.recognize_crops(regions)
-    return [TextLine(item.box, text) for item, text in zip(proposals, strings, strict=True) if text.strip()]
+    return [TextLine(item.box, text, quadrilateral=polygons.get(item.box, ()))
+            for item, text in zip(proposals, strings, strict=True) if text.strip()]
 
 
 def _raster_layout(service, image):

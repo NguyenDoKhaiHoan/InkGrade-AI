@@ -266,7 +266,7 @@ class ReleaseService:
         if self._raster_ocr is not None:
             return self._raster_ocr(image), "raster_ocr"
         from scripts.collect_layout_v2_ocr import ocr_view
-        return [line_record(line) for line in ocr_view(self.exam, image)], "paddleocr"
+        return [line_record(line) for line in ocr_view(self.exam, image, straighten=True)], "paddleocr"
 
     def focused_ocr(self, crops):
         if self._raster_crop_ocr is not None:
