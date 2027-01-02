@@ -148,7 +148,7 @@ def grade_row(spec, options, student_name):
         result = svc.assess_review(review, rubric, spec["prompt"], options["allow_openai"], student_name)
     except ValueError:
         return {**row, "feedback": "Đáp án của câu chưa đúng định dạng."}
-    return {**row, **{key: result.get(key) for key in ("feedback", "suggested_points", "provider", "model", "criteria", "uncertainty")},
+    return {**row, **{key: result.get(key) for key in ("feedback", "suggested_points", "provider", "model", "criteria", "uncertainty", "provider_error")},
             "check_ocr": not spec["review"] and needs_ocr_check(raw, review)}
 
 

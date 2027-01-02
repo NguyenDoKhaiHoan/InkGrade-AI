@@ -107,6 +107,10 @@ def analyze(question, transcript, rubric):
     except APIConnectionError as error:
         raise AnalysisUnavailable("connection_failed") from error
     except APIStatusError as error:
+        if error.status_code == 429 and (
+            error.type == "insufficient_quota" or error.code in {"insufficient_quota", "credit_balance_exhausted"}
+        ):
+            raise AnalysisUnavailable("quota_exhausted") from error
         raise AnalysisUnavailable(f"provider_http_{error.status_code}") from error
     except (TypeError, ValueError) as error:
         raise AnalysisUnavailable("invalid_output") from error

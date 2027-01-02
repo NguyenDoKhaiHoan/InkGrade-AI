@@ -245,7 +245,7 @@ def test_failed_recognition_can_be_retried_with_the_same_upload(client, catalog,
     await_state(client, url, "OCR_REVIEW_REQUIRED")
 
 
-@pytest.mark.parametrize("scenario", ["grounded", "line_reference", "unknown_line", "timeout", "malformed"])
+@pytest.mark.parametrize("scenario", ["grounded", "line_reference", "unknown_line", "timeout", "malformed", "quota"])
 def test_openai_sdk_adapter_keeps_schema_privacy_and_failures_explicit(monkeypatch, scenario):
     openai = pytest.importorskip("openai")
     httpx = pytest.importorskip("httpx")
@@ -274,6 +274,10 @@ def test_openai_sdk_adapter_keeps_schema_privacy_and_failures_explicit(monkeypat
             assert "Every Wednesday" in kwargs["input"]
             if scenario == "timeout":
                 raise openai.APITimeoutError(httpx.Request("POST", "https://example.invalid"))
+            if scenario == "quota":
+                request = httpx.Request("POST", "https://example.invalid")
+                raise openai.RateLimitError("Credit exhausted", response=httpx.Response(429, request=request),
+                                            body={"type": "insufficient_quota", "code": "credit_balance_exhausted"})
             evidence = {"line_reference": ["L001"], "unknown_line": ["L099"]}.get(scenario, ["Every Wednesday"])
             output = {"criteria": [{"criterion_id": "meaning", "finding": "supported",
                                     "evidence": evidence, "feedback": "Đúng thời gian."}],
@@ -291,6 +295,7 @@ def test_openai_sdk_adapter_keeps_schema_privacy_and_failures_explicit(monkeypat
         assert result["criteria"][0]["evidence"] == [expected]
         assert result["token_usage"] == 42
     else:
-        errors = {"timeout": "timeout", "unknown_line": "ungrounded_evidence", "malformed": "invalid_output"}
+        errors = {"timeout": "timeout", "unknown_line": "ungrounded_evidence", "malformed": "invalid_output",
+                  "quota": "quota_exhausted"}
         with pytest.raises(AnalysisUnavailable, match=errors[scenario]):
             analyze("When?", transcript, rubric)

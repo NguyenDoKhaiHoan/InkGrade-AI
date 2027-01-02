@@ -276,7 +276,10 @@ def assess_review(review, rubric, prompt, allow_openai, student_name=None):
             points = round(sum(entry["suggested_points"] for entry in result["criteria"]), 3)
             return {**base, **result, "suggested_points": points}
         except AnalysisUnavailable as error:
-            return {**base, "feedback": "Chưa có phân tích OpenAI. Giáo viên có thể đối chiếu nội dung với rubric đã lưu.",
+            feedback = ("Dự án OpenAI đã hết hạn mức. Bản chép và rubric đã sẵn sàng để chấm lại."
+                        if str(error) == "quota_exhausted" else
+                        "Chưa có phân tích OpenAI. Giáo viên có thể đối chiếu nội dung với rubric đã lưu.")
+            return {**base, "feedback": feedback,
                     "provider_error": str(error), "evidence": redact(text)[:500]}
     return {**base, "feedback": "Đã lưu bản chép và rubric. Với câu mở, giáo viên đối chiếu từng tiêu chí để chấm.",
             "evidence": redact(text)[:500]}
