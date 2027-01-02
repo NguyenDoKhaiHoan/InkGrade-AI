@@ -4,6 +4,7 @@ import { errorMessage } from "../../services/errors";
 import { http } from "../../services/http";
 import { useCatalog } from "../../stores/catalog";
 import { DocumentPanel } from "./DocumentPanel";
+import { ProposalCard } from "./ProposalCard";
 import { AssessmentCard, ReviewPanel, TeacherAssessment } from "./ReviewPanel";
 import { activeStates, numberLabel, roles, states, type Attachment, type Candidate, type Conversation, type Detail, type Progress, type Role } from "./types";
 import "./workspace.css";
@@ -25,7 +26,7 @@ export function WorkspacePage() {
   const cid = params.get("conversation");
   const examParam = params.get("exam");
   const submissionParam = params.get("submission");
-  const { exams } = useCatalog();
+  const { exams, students } = useCatalog();
   const [conversations, setConversations] = useState<Conversation[]>([]);
   const [search, setSearch] = useState("");
   const [detail, setDetail] = useState<Detail | null>(null);
@@ -36,6 +37,9 @@ export function WorkspacePage() {
   const [message, setMessage] = useState("");
   const [files, setFiles] = useState<PendingFile[]>([]);
   const [mode, setMode] = useState("auto");
+  const [allowOpenAI, setAllowOpenAI] = useState(false);
+  const [writingRubric, setWritingRubric] = useState(true);
+  const [writingPrompt, setWritingPrompt] = useState("");
   const [selected, setSelected] = useState("");
   const [contextOpen, setContextOpen] = useState(true);
   const [historyOpen, setHistoryOpen] = useState(() => window.matchMedia("(min-width: 761px)").matches);
@@ -48,11 +52,17 @@ export function WorkspacePage() {
   const composer = useRef<HTMLTextAreaElement>(null);
   const bottom = useRef<HTMLDivElement>(null);
   const input = useRef<HTMLInputElement>(null);
+  const originalInput = useRef<HTMLInputElement>(null);
   const base = `${root}/${encodeURIComponent(cid ?? "")}`;
   const current = detail?.id === cid ? detail : null;
   const state = current?.progress.state;
   const active = Boolean(state && activeStates.has(state));
   const exam = exams.find(item => item.id === (current?.exam_id ?? examChoice));
+  const hasSubmission = Boolean(current?.submission_id || submissionParam || files.some(file => file.role === "submission")
+    || current?.files.some(file => file.role === "submission"));
+  const canUseOpenAI = Boolean(caps?.openai.configured && caps.openai.sdk_available);
+  const proposalOptions = { allow_openai: allowOpenAI && canUseOpenAI,
+    writing_rubric: !exam && writingRubric, writing_prompt: !exam ? writingPrompt : "" };
   const pages = current?.raw_result?.pages ?? [];
   const candidates = pages.flatMap(page => page.questions.map((candidate, index) => ({ candidate, index, page: page.page_number })));
   const chosen = candidates.find(({ candidate }) => candidate.candidate_id === selected) ?? candidates[0];
@@ -166,6 +176,9 @@ export function WorkspacePage() {
     setNotice("");
     setRenaming(false);
     setExamChoice("");
+    setAllowOpenAI(false);
+    setWritingRubric(true);
+    setWritingPrompt("");
     if (!id) setDetail(null);
   }
 
@@ -180,14 +193,14 @@ export function WorkspacePage() {
     return created.id;
   }
 
-  function addFiles(picked: FileList | null) {
+  function addFiles(picked: FileList | null, role?: Role) {
     if (!picked?.length) return;
     setError("");
     const added: PendingFile[] = [];
     for (const file of picked) {
       if (file.size < 1 || file.size > 24*1024**2 || !/\.(pdf|png|jpe?g|txt|json|docx)$/i.test(file.name)) {
         setError(`Tệp “${file.name}” cần có định dạng hỗ trợ và dung lượng tối đa 24 MiB.`);
-      } else added.push({ id: crypto.randomUUID(), file, role: /\.(txt|json|docx)$/i.test(file.name) ? "rubric" : "submission" });
+      } else added.push({ id: crypto.randomUUID(), file, role: role ?? (/\.(txt|json|docx)$/i.test(file.name) ? "rubric" : "submission") });
     }
     setFiles(old => [...old, ...added]);
   }
@@ -210,7 +223,7 @@ export function WorkspacePage() {
       const id = await ensureConversation(message.trim());
       const target = await flushFiles(id);
       if (message.trim()) {
-        await http.post(`${target}/messages`, { json: { content: message.trim(), candidate_id: selected || null } });
+        await http.post(`${target}/messages`, { json: { content: message.trim(), candidate_id: selected || null, mode, ...proposalOptions } });
         setMessage("");
       }
       await load(id); await updateHistory();
@@ -222,6 +235,17 @@ export function WorkspacePage() {
       const id = await ensureConversation();
       const target = await flushFiles(id);
       await http.post(`${target}/process`, { json: { mode, request_id: crypto.randomUUID() } });
+      await load(id); await updateHistory();
+    });
+  }
+
+  function propose() {
+    void perform(async () => {
+      const id = await ensureConversation();
+      const target = await flushFiles(id);
+      const request = { ...proposalOptions, request_id: crypto.randomUUID() };
+      if (current?.raw_result) await http.post(`${target}/proposal`, { json: request });
+      else await http.post(`${target}/process`, { json: { ...request, mode, grade_after_ocr: true } });
       await load(id); await updateHistory();
     });
   }
@@ -284,6 +308,15 @@ export function WorkspacePage() {
               <button type="button" aria-label="Sao chép tin nhắn" onClick={() => void navigator.clipboard.writeText(item.content).then(() => setNotice("Đã sao chép tin nhắn.")).catch(() => setError("Không truy cập được bảng sao chép."))}>Sao chép</button>
             </header><MessageText text={item.content} />
           </article>)}
+          {current?.proposal && <ProposalCard key={current.proposal.assessment_id} proposal={current.proposal}
+            students={students.filter(item => item.classroomId === exam?.classroomId)}
+            needsStudent={Boolean(current.student_required)} linked={Boolean(current.submission_id)} busy={working || active}
+            onSelect={id => { setContextOpen(true); setSelected(id); }}
+            onApprove={(checkedRows, studentId) => void perform(async () => {
+              await http.post(`${base}/proposal/approve`, { json: { assessment_id: current.proposal?.assessment_id,
+                checked_rows: checkedRows, student_id: studentId } });
+              await load(); await updateHistory();
+            })} />}
           {current?.assessment && <AssessmentCard result={current.assessment} />}
           {current?.assessment && state === "TEACHER_REVIEW_REQUIRED" && <TeacherAssessment key={current.assessment.assessment_id}
             result={current.assessment} busy={working} maximum={current.rubrics.find(item => item.candidate_id === current.assessment?.candidate_id
@@ -296,7 +329,7 @@ export function WorkspacePage() {
           <div ref={bottom} />
         </div>
         {active && current && <div className="ws-job" role="status">{states[current.progress.state]}
-          {current.progress.total !== null && ` · ${current.progress.processed ?? 0}/${current.progress.total} trang`}
+          {current.progress.total !== null && ` · ${current.progress.processed ?? 0}/${current.progress.total} ${state === "ANALYZING" ? "câu" : "trang"}`}
           <button type="button" onClick={() => void perform(async () => { await http.post(`${base}/cancel`); await load(); })}>Hủy xử lý</button>
         </div>}
         <form className="ws-composer" onSubmit={submit} onDragOver={event => event.preventDefault()} onDrop={event => {
@@ -310,17 +343,37 @@ export function WorkspacePage() {
               {Object.entries(roles).map(([role,label]) => <option key={role} value={role}>{label}</option>)}
             </select><button type="button" aria-label={`Bỏ ${entry.file.name}`} disabled={working} onClick={() => setFiles(old => old.filter(file => file.id !== entry.id))}>×</button>
           </li>)}</ul>}
-          <textarea ref={composer} aria-label="Tin nhắn cho InkGrade" placeholder="Hỏi về bài làm hoặc tiêu chí chấm…" rows={2} maxLength={2000} value={message} onChange={event => setMessage(event.target.value)} />
+          <textarea ref={composer} aria-label="Tin nhắn cho InkGrade" placeholder="Nhận diện và chấm bài này…" rows={2} maxLength={2000} value={message} onChange={event => setMessage(event.target.value)} />
+          <details className="ws-grade-settings">
+            <summary>Tùy chọn chấm{!exam && writingRubric ? " · Rubric viết tiếng Anh / 10" : ""}</summary>
+            {!exam && <>
+              <label className="ws-check"><input type="checkbox" checked={writingRubric} onChange={event => setWritingRubric(event.target.checked)} />
+                Dùng rubric viết tiếng Anh 10 điểm cho một bài tự luận</label>
+              {writingRubric && <small>Nội dung 4 · Mạch lạc 2 · Từ vựng 2 · Ngữ pháp và chính tả 2</small>}
+              <label>Đề bài tự luận nếu ảnh không có đề<textarea rows={2} maxLength={2000} value={writingPrompt}
+                onChange={event => setWritingPrompt(event.target.value)} /></label>
+            </>}
+          </details>
+          {canUseOpenAI ? <label className="ws-check"><input type="checkbox" checked={allowOpenAI}
+            onChange={event => setAllowOpenAI(event.target.checked)} disabled={active || working} />
+            Chấm tự luận bằng OpenAI · gửi bản chép đã lọc thông tin định danh</label>
+            : <small>Chấm tự luận theo rubric cần cấu hình OpenAI ở backend.</small>}
           <div className="ws-compose-actions">
             <input ref={input} hidden type="file" multiple accept=".pdf,.png,.jpg,.jpeg,.txt,.json,.docx" aria-label="Tệp đính kèm" onChange={event => { addFiles(event.target.files); event.target.value = ""; }} />
             <button type="button" disabled={working || active} onClick={() => input.current?.click()}>Đính kèm</button>
+            <input ref={originalInput} hidden type="file" accept=".pdf,.png,.jpg,.jpeg" aria-label="Tệp đề gốc"
+              onChange={event => { addFiles(event.target.files, "original"); event.target.value = ""; }} />
+            <button type="button" onClick={() => originalInput.current?.click()}
+              disabled={working || active || Boolean(current?.raw_result || current?.files.some(file => file.role === "original")
+                || files.some(file => file.role === "original"))}>Thêm đề gốc</button>
             <select aria-label="Chế độ OCR" value={mode} onChange={event => setMode(event.target.value)}>
               <option value="auto">Tự động</option><option value="free_form">Bài viết tay</option><option value="multiple_choice">Trắc nghiệm có đề gốc</option>
             </select>
-            <button type="button" onClick={recognize} disabled={working || active || !!current?.reviews.length || !(
-              current?.submission_id || submissionParam || files.some(file => file.role === "submission") || current?.files.some(file => file.role === "submission"))}>
+            <button type="button" onClick={recognize} disabled={working || active || !!current?.reviews.length || !hasSubmission}>
               {state === "FAILED" || state === "CANCELED" ? "Thử nhận diện lại" : "Nhận diện"}</button>
-            <button type="submit" className="ws-primary" disabled={working || !(files.length || message.trim())}>{working ? "Đang gửi…" : "Gửi"}</button>
+            <button type="button" className="ws-primary" onClick={propose} disabled={working || active || !hasSubmission}>
+              {current?.raw_result ? "Chấm bài" : "Nhận diện và chấm"}</button>
+            <button type="submit" disabled={working || !(files.length || message.trim())}>{working ? "Đang gửi…" : "Gửi"}</button>
           </div>
         </form>
       </section>
@@ -332,11 +385,11 @@ export function WorkspacePage() {
               ? `OpenAI đã cấu hình · ${caps.openai.model}` : "Cấu hình OpenAI"}</summary>
             <p>{!caps.openai.sdk_available ? "Backend thiếu SDK OpenAI." : !caps.openai.configured ? "Backend chưa có API key." : "Backend đã nhận cấu hình."}</p>
             <p>Điền <code>OPENAI_API_KEY</code> trong <code>backend/.env</code>, rồi khởi động lại backend và tải lại trang.</p>
-            <p>Câu tự luận dùng OpenAI khi giáo viên duyệt bản chép và chọn gửi đi.</p>
+            <p>Bật tùy chọn chấm tự luận để cho phép phân tích bản chép. Giáo viên xác nhận điểm trong bảng điểm đề xuất.</p>
           </details>}
         </div>
         {current && <>
-          {current.submission_id && <Link to={`/grading/${current.submission_id}`}>Mở bài nộp và xác nhận điểm</Link>}
+          {current.submission_id && <Link to={`/grading/${current.submission_id}`}>Mở hồ sơ bài nộp</Link>}
           {current.files.length > 0 && <ul className="ws-files">{current.files.map(file => <li key={file.id}>
             <span><small>{roles[file.role]}</small> {file.file_name}</span>
             <button type="button" aria-label={`Xóa tệp ${file.file_name}`} disabled={working || active || !!current.raw_result && (file.role === "submission" || file.role === "original")}

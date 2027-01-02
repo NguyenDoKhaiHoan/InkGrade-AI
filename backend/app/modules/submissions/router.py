@@ -36,10 +36,10 @@ class Assignment(BaseModel):
     student_id: str
 
 
-def find(db, auth, sid):
+def find(db, auth, sid, *, lock=False):
     query = (select(Submission).join(Exam).join(Classroom)
              .where(Submission.id == sid, Classroom.teacher_id == auth.teacher_id))
-    return required(db.scalar(query))
+    return required(db.scalar(query.with_for_update(of=Submission) if lock else query))
 
 
 def save(db, row):

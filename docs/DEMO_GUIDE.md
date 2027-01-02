@@ -24,10 +24,10 @@ $env:VITE_API_PROXY_TARGET='http://127.0.0.1:8001'
 & 'D:/node.exe' node_modules/vite/bin/vite.js --host 127.0.0.1 --port 5174 --strictPort
 ```
 
-1. Đăng nhập. Tạo hội thoại ở Trợ lý hoặc mở từ một bộ đề/bài nộp.
-2. Chọn tệp và vai trò. Với bài đọc hiểu hay đoạn văn, gửi bài làm và đề gốc nếu có. Với vở làm bài riêng, thử chế độ tự động. Với phiếu trắc nghiệm có cùng mẫu, gán đề gốc và chọn chế độ trắc nghiệm.
-3. Chọn **Nhận diện**, hoặc nhập yêu cầu nhận diện sau khi đính kèm. Xem ảnh sạch, lớp phủ, trang và vùng OCR. Sửa nội dung hoặc số câu, rồi xác nhận bản chép hoặc phương án đã chọn.
-4. Xác nhận rubric từ bộ đề hoặc nhập mới. Có thể đọc tệp rubric đính kèm để đối chiếu. Sau đó chọn **Phân tích câu** và duyệt kết quả tham khảo.
-5. Nhập đánh giá độc lập trong hội thoại. Để ghi điểm chính thức vào bảng lớp, vào **Chấm bài**, gán học viên và xác nhận điểm.
+1. Mở **Trợ lý chấm bài** rồi đính kèm ảnh hoặc PDF của một bài làm. Có thể thêm đề gốc. Để ghi điểm vào lớp, mở Trợ lý từ bài nộp đã có trong **Chấm bài**.
+2. Với bài tự luận, bật **Chấm tự luận bằng OpenAI**. Trợ lý dùng rubric của bộ đề đã lưu. Với một bài viết tiếng Anh riêng, có thể dùng rubric 10 điểm mặc định hoặc đính kèm một tệp rubric JSON. Có thể nhập đề bài trong **Tùy chọn chấm** khi ảnh chỉ có bài làm.
+3. Nhập `Nhận diện và chấm bài` hoặc bấm **Nhận diện và chấm**. Trợ lý đọc ảnh, đề xuất điểm từng câu và lưu căn cứ chấm. Có thể hỏi `Giải thích điểm câu 1` để xem căn cứ trong hội thoại.
+4. Đối chiếu các vùng OCR được đánh dấu. Nếu cần sửa chữ hoặc ghép lại số câu, lưu bản chép đã sửa rồi bấm **Chấm bài** để cập nhật điểm đề xuất.
+5. Bấm **Xác nhận điểm đề xuất** để lưu vào hội thoại, hoặc **Xác nhận và lưu điểm lớp** từ bài nộp đã liên kết. Chọn học viên nếu bài nộp chưa được gán.
 
-Khi OpenAI chưa cấu hình, đối chiếu cục bộ vẫn hoạt động và câu mở hiển thị nội dung để giáo viên tự đánh giá.
+Đối chiếu câu điền từ theo đáp án đã lưu chạy cục bộ. Câu tự luận cần OpenAI để tạo điểm đề xuất, cùng với đề bài và rubric phù hợp.

@@ -20,9 +20,10 @@ from app.integrations.computer_vision import routes as cv
 from app.integrations.nlp.openai_assessment import openai_status
 from app.modules.auth.router import Auth
 
-from . import service as svc
+from . import proposal, service as svc
 from .documents import MAX_UPLOAD, checked_file, extract_notes
-from .schemas import Assess, ConfirmRubric, Create, MessageInput, Process, Rename, Review, Role, RubricInput, TeacherReview
+from .schemas import (ApproveProposal, Assess, ConfirmRubric, Create, MessageInput, Process, ProposalOptions, Rename,
+                      Review, Role, RubricInput, StartProposal, TeacherReview)
 
 
 router = APIRouter(prefix="/api/conversations", tags=["conversations"])
@@ -262,7 +263,7 @@ def events(cid: str, db: Db, auth: Auth):
                              headers={**PRIVATE, "X-Accel-Buffering": "no"})
 
 
-def start_ocr(db, row, mode, request_id):
+def start_ocr(db, row, mode, request_id, options=None):
     svc.reconcile(db, row)
     if row.job and row.job["request_id"] == request_id and row.job["kind"] == "ocr":
         return svc.status(row)
@@ -279,7 +280,7 @@ def start_ocr(db, row, mode, request_id):
         raise ApiError(503, "CV_NOT_CONFIGURED", "Backend chưa cấu hình OCR.")
     token = svc.begin(db, row, "ocr", request_id, "QUEUED")
     try:
-        cv.jobs.add(partial(svc.run_ocr, db.get_bind(), row.id, token, manifest, mode))
+        cv.jobs.add(partial(svc.run_ocr, db.get_bind(), row.id, token, manifest, mode, proposal_options=options))
     except HTTPException as error:
         svc.record_failure(db.get_bind(), row.id, token, "Hàng đợi OCR đang đầy. Hãy thử lại.")
         raise ApiError(429, "CV_QUEUE_FULL", "Hàng đợi OCR đang đầy. Hãy thử lại.", True) from error
@@ -289,7 +290,8 @@ def start_ocr(db, row, mode, request_id):
 
 @router.post("/{cid}/process", status_code=202)
 def process(cid: str, body: Process, db: Db, auth: Auth):
-    return start_ocr(db, svc.owned(db, auth, cid, lock=True), body.mode, body.request_id)
+    options = body.model_dump(include=set(ProposalOptions.model_fields)) if body.grade_after_ocr else None
+    return start_ocr(db, svc.owned(db, auth, cid, lock=True), body.mode, body.request_id, options)
 
 
 @router.post("/{cid}/cancel")
@@ -399,10 +401,34 @@ def read_assessment(cid: str, db: Db, auth: Auth, response: Response):
     return required(svc.owned(db, auth, cid).assessment)
 
 
+def start_proposal(db, row, tasks, request_id, options):
+    svc.reconcile(db, row)
+    if row.job and row.job["kind"] == "proposal" and row.job["request_id"] == request_id:
+        return svc.status(row)
+    editable(row)
+    if not row.raw_result:
+        raise ApiError(409, "OCR_REQUIRED", "Tải và nhận diện bài làm trước khi chấm.")
+    token = svc.begin(db, row, "proposal", request_id, "ANALYZING")
+    tasks.add_task(proposal.run, db.get_bind(), row.id, token, options)
+    return svc.status(row)
+
+
+@router.post("/{cid}/proposal", status_code=202)
+def create_proposal(cid: str, body: StartProposal, db: Db, auth: Auth, tasks: BackgroundTasks):
+    options = body.model_dump(include=set(ProposalOptions.model_fields))
+    return start_proposal(db, svc.owned(db, auth, cid, lock=True), tasks, body.request_id, options)
+
+
+@router.post("/{cid}/proposal/approve")
+def approve_proposal(cid: str, body: ApproveProposal, db: Db, auth: Auth):
+    return proposal.approve(db, auth, svc.owned(db, auth, cid, lock=True), body)
+
+
 @router.post("/{cid}/assessment/review")
 def teacher_review(cid: str, body: TeacherReview, db: Db, auth: Auth):
     row = svc.owned(db, auth, cid, lock=True)
-    if row.state != "TEACHER_REVIEW_REQUIRED" or not row.assessment or row.assessment["assessment_id"] != body.assessment_id:
+    if (row.state != "TEACHER_REVIEW_REQUIRED" or not row.assessment or row.assessment.get("kind") == "proposal"
+            or row.assessment["assessment_id"] != body.assessment_id):
         raise ApiError(409, "ASSESSMENT_CHANGED", "Mở bản phân tích mới nhất để lưu đánh giá.")
     rubric = required(svc.find_rubric(row, row.assessment["candidate_id"]))
     if body.points > sum(item["max_points"] for item in rubric["rubric"]["criteria"]):
@@ -416,9 +442,27 @@ def teacher_review(cid: str, body: TeacherReview, db: Db, auth: Auth):
 
 
 @router.post("/{cid}/messages", status_code=201)
-def chat(cid: str, body: MessageInput, db: Db, auth: Auth):
+def chat(cid: str, body: MessageInput, db: Db, auth: Auth, tasks: BackgroundTasks):
     row = svc.owned(db, auth, cid, lock=True)
     topic = body.content.casefold()
+    grading = bool(re.search(r"\bchấm\s+(?:lại|bài|điểm|toàn bộ|giúp|hộ|cho|câu)\b", topic) or topic.strip() == "chấm")
+    explaining = bool(re.search(r"\b(?:vì sao|tại sao|giải thích|bao nhiêu|đã chấm|kết quả chấm)\b", topic))
+    if grading and not explaining and row.state not in svc.ACTIVE:
+        from uuid import uuid4
+
+        options = body.model_dump(include=set(ProposalOptions.model_fields))
+        if row.raw_result:
+            text = "Mình đang lập bảng điểm đề xuất từ bài đã nhận diện."
+            svc.message(db, row, "teacher", "chat", body.content)
+            svc.message(db, row, "assistant", "chat", text)
+            start_proposal(db, row, tasks, uuid4().hex, options)
+            return {"content": text}
+        if row.submission_id or any(file.role == "submission" for file in svc.files_for(db, row.id)):
+            text = "Mình sẽ nhận diện bài rồi chấm theo đáp án hoặc rubric đã chọn."
+            svc.message(db, row, "teacher", "chat", body.content)
+            svc.message(db, row, "assistant", "chat", text)
+            start_ocr(db, row, body.mode, uuid4().hex, options)
+            return {"content": text}
     candidate_id = body.candidate_id
     question_lookup = re.search(r"\bcâu\s+(\d{1,3})\b", topic)
     choices = []
@@ -427,7 +471,7 @@ def chat(cid: str, body: MessageInput, db: Db, auth: Auth):
         by_review = {item["candidate_id"]: item.get("question_number") for item in row.reviews}
         choices = [key for key, item in svc.candidates(row).items()
                    if (by_review.get(key) == number or (by_review.get(key) is None
-                       and isinstance(item["raw_prediction"], dict)
+                       and isinstance(item.get("raw_prediction"), dict)
                        and str(item["raw_prediction"].get("detected_question_number")) == str(number)))]
         if len(choices) == 1:
             candidate_id = choices[0]
@@ -438,7 +482,23 @@ def chat(cid: str, body: MessageInput, db: Db, auth: Auth):
     rubric = svc.find_rubric(row, candidate_id) if candidate_id else None
     assessment = row.assessment if row.assessment and (
         not candidate_id or row.assessment["candidate_id"] == candidate_id) else None
-    if question_lookup and row.raw_result and candidate_id not in choices:
+    if row.assessment and row.assessment.get("kind") == "proposal" and row.state not in svc.ACTIVE:
+        draft = row.assessment
+        item = next((item for item in draft["rows"] if question_lookup and item["number"] == int(question_lookup[1])), None)
+        if item:
+            point = item["suggested_points"]
+            text = (f"Câu {item['number']} được đề xuất {point:g}/{item['maximum']:g} điểm. " if point is not None else "") + item["feedback"]
+            if quote := next((quote for criterion in item["criteria"] for quote in criterion.get("evidence", [])), None):
+                text += f"\n\nBằng chứng đã lưu: “{quote}”"
+        elif question_lookup:
+            text = "Câu này chưa có trong bảng điểm."
+        elif draft.get("teacher_review"):
+            text = f"Giáo viên đã xác nhận {draft['teacher_review']['points']:g}/{draft['maximum']:g} điểm."
+        elif draft["suggested_points"] is not None:
+            text = f"Điểm đề xuất là {draft['suggested_points']:g}/{draft['maximum']:g}. Hãy kiểm tra bảng điểm rồi xác nhận."
+        else:
+            text = draft["feedback"] + " Hãy mở các câu được đánh dấu để xử lý trước khi xác nhận."
+    elif question_lookup and row.raw_result and candidate_id not in choices:
         text = "Chưa xác định được vùng của câu này. Chọn vùng trên ảnh và kiểm tra số câu ở phần đối chiếu OCR."
     elif assessment:
         text = assessment["feedback"]
@@ -455,10 +515,10 @@ def chat(cid: str, body: MessageInput, db: Db, auth: Auth):
 
             text = "Đã gửi bài vào hàng đợi OCR. Mình sẽ hiển thị các vùng cần đối chiếu khi có kết quả."
             svc.message(db, row, "assistant", "chat", text)
-            start_ocr(db, row, "auto", uuid4().hex)
+            start_ocr(db, row, body.mode, uuid4().hex)
             return {"content": text}
         else:
-            text = "Thêm ảnh hoặc PDF bài làm, sau đó chọn Nhận diện để đọc tài liệu."
+            text = "Thêm ảnh hoặc PDF bài làm, sau đó bấm Nhận diện và chấm hoặc gửi yêu cầu chấm bài."
     elif not review:
         text = "Chọn vùng trả lời và xác nhận bản chép trong phần Đối chiếu OCR."
     elif not rubric:

@@ -6,6 +6,7 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 Role = Literal["submission", "original", "answer_key", "rubric"]
 Kind = Literal["multiple_choice", "true_false", "fill_blank", "rewrite", "written"]
 State = Literal["answered", "blank", "ambiguous", "multiple_selected", "unknown"]
+OcrMode = Literal["auto", "free_form", "multiple_choice"]
 
 
 class Input(BaseModel):
@@ -22,14 +23,32 @@ class Rename(Input):
     title: str = Field(min_length=1, max_length=120)
 
 
-class MessageInput(Input):
+class ProposalOptions(Input):
+    allow_openai: bool = False
+    writing_rubric: bool = False
+    writing_prompt: str = Field(default="", max_length=2000)
+
+
+class MessageInput(ProposalOptions):
     content: str = Field(min_length=1, max_length=2000)
     candidate_id: str | None = Field(default=None, max_length=160)
+    mode: OcrMode = "auto"
 
 
-class Process(Input):
-    mode: Literal["auto", "free_form", "multiple_choice"] = "auto"
+class Process(ProposalOptions):
+    mode: OcrMode = "auto"
     request_id: str = Field(min_length=8, max_length=80, pattern=r"^[a-zA-Z0-9_-]+$")
+    grade_after_ocr: bool = False
+
+
+class StartProposal(ProposalOptions):
+    request_id: str = Field(min_length=8, max_length=80, pattern=r"^[a-zA-Z0-9_-]+$")
+
+
+class ApproveProposal(Input):
+    assessment_id: str = Field(min_length=1, max_length=120)
+    checked_rows: list[str] = Field(default_factory=list, max_length=999)
+    student_id: str | None = Field(default=None, min_length=1, max_length=36)
 
 
 class Correction(Input):

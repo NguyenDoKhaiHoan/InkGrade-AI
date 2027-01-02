@@ -11,7 +11,9 @@ OPENAI_MAX_RETRIES=2
 
 Từ thư mục `backend`, chạy `python -m scripts.check_openai` để kiểm tra trực tiếp project, model và Structured Outputs. Lệnh gửi một câu thử tự tạo, không sử dụng dữ liệu học sinh và không in khóa. Mã thoát `0` xác nhận nhận xét và bằng chứng đúng với câu thử, `1` báo lỗi gọi API hoặc kết quả chưa đạt và `2` báo thiếu khóa. Kết quả này xác nhận kết nối và đường phân tích trên một câu thử.
 
-Khởi động lại backend. Workspace hiển thị trạng thái có cấu hình và tên model. Tạo hội thoại với bài thử, duyệt chữ, xác nhận rubric và bật tùy chọn gửi bản chép đã được ẩn thông tin định danh. Kết quả thành công phải ghi `provider=openai`, metadata model và trích dẫn đã được kiểm tra. Các mã `key_missing`, `sdk_missing`, `provider_http_…`, `timeout`, `invalid_criteria` và `ungrounded_evidence` phản ánh từng chặn cụ thể.
+Khởi động lại backend. Trợ lý hiển thị trạng thái cấu hình và tên model. Đính kèm một bài thử, chọn rubric và bật **Chấm tự luận bằng OpenAI** để gửi bản chép đã lọc thông tin định danh. Chọn **Nhận diện và chấm** để kiểm tra cả luồng. Kết quả thành công ghi `provider=openai`, metadata model và trích dẫn đã được kiểm tra. Các mã `key_missing`, `sdk_missing`, `provider_http_…`, `timeout`, `invalid_criteria` và `ungrounded_evidence` phản ánh từng chặn cụ thể.
+
+Backend quy đổi kết quả mỗi tiêu chí thành 100%, 50% hoặc 0% điểm tối đa theo các mức có đủ căn cứ, có một phần căn cứ và thiếu căn cứ. Các điểm này được tổng hợp thành đề xuất. Giáo viên đối chiếu vùng OCR được đánh dấu và xác nhận trước khi lưu điểm.
 
 Adapter dùng SDK Python, `responses.parse`, `text_format` và `store=False`. Schema không có điểm số. Backend chặn ID ngoài rubric và trích dẫn không xuất hiện trong bản chép gửi đi. `gpt-4o` có Structured Outputs theo tài liệu và đang được đánh dấu deprecated. Thiết lập model được giữ theo yêu cầu. Kiểm tra quyền truy cập của API project trước khi sử dụng. [Structured Outputs](https://developers.openai.com/api/docs/guides/structured-outputs) · [GPT‑4o](https://developers.openai.com/api/docs/models/gpt-4o)
 

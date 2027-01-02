@@ -26,10 +26,19 @@ export type Assessment = { assessment_id: string; candidate_id: string; rubric_v
   criteria: { criterion_id: string; finding?: string; evidence?: string[]; feedback: string; suggested_points?: number }[];
   detected_errors: string[]; suggested_improvements: string[]; uncertainty: string;
   teacher_review?: { points: number; feedback: string; reviewed_at: string } };
+export type Proposal = {
+  assessment_id: string; label: string; feedback: string; maximum: number; suggested_points: number | null;
+  rows: { id: string; candidate_id: string | null; number: number; prompt: string; transcript: string;
+    maximum: number | null; suggested_points: number | null; feedback: string; check_ocr: boolean;
+    criteria: Assessment["criteria"]; uncertainty?: string | null;
+    rubric_snapshot?: { criteria: Pick<Criterion, "id" | "description" | "max_points">[] } | null }[];
+  teacher_review?: { points: number; reviewed_at: string; saved_to_class: boolean };
+};
 export type Detail = Conversation & {
   progress: Progress; raw_result: { pages: Page[]; warnings?: string[]; rejected_uploads?: { filename: string }[];
     model_versions?: Record<string,string> } | null;
   reviews: Correction[]; rubrics: RubricVersion[]; assessment: Assessment | null; files: Attachment[];
+  proposal?: Proposal | null; student_required?: boolean;
   official: { points: number; at: string } | null;
   messages: { id: string; role: string; kind: string; content: string; created_at: string }[];
 };

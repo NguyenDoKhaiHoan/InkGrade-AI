@@ -24,11 +24,12 @@ logger = logging.getLogger(__name__)
 INSTANCE = uuid4().hex
 ACTIVE = {"QUEUED", "PROCESSING_CV", "ANALYZING"}
 JOB_TIMEOUT = 900
+LEVEL_POINTS = {"supported": 1., "partial": .5, "insufficient": 0.}
 TRANSITIONS = {
     "UPLOADED": {"QUEUED"},
     "QUEUED": {"PROCESSING_CV", "FAILED", "CANCELED"},
     "PROCESSING_CV": {"OCR_REVIEW_REQUIRED", "FAILED", "CANCELED"},
-    "OCR_REVIEW_REQUIRED": {"OCR_VERIFIED", "QUEUED"},
+    "OCR_REVIEW_REQUIRED": {"OCR_VERIFIED", "QUEUED", "ANALYZING"},
     "OCR_VERIFIED": {"RUBRIC_REQUIRED", "RUBRIC_VERIFIED", "ANALYZING"},
     "RUBRIC_REQUIRED": {"OCR_VERIFIED", "RUBRIC_VERIFIED", "ANALYZING"},
     "RUBRIC_VERIFIED": {"OCR_VERIFIED", "ANALYZING"},
@@ -118,8 +119,10 @@ def row_details(db, row):
     source = db.get(Submission, row.submission_id) if row.submission_id else None
     official = ({"points": source.confirmed_points, "at": source.confirmed_at}
                 if source and source.status == "confirmed" else None)
+    proposal = row.assessment if (row.assessment or {}).get("kind") == "proposal" else None
     return {**summary(row), "progress": status(row), "raw_result": row.raw_result, "reviews": row.reviews,
-            "rubrics": row.rubrics, "assessment": row.assessment, "official": official,
+            "rubrics": row.rubrics, "assessment": None if proposal else row.assessment, "proposal": proposal,
+            "official": official, "student_required": bool(source and not source.student_id),
             "files": [{key: getattr(file, key) for key in ("id", "role", "file_name", "media_type", "size")}
                       for file in files_for(db, row.id)],
             "messages": [{key: getattr(item, key) for key in ("id", "role", "kind", "content", "data", "created_at")}
@@ -182,7 +185,7 @@ def release_request(db, row, mode):
     return ReleaseRequest(exam.id if exam else row.id, mode, documents, original)
 
 
-def run_ocr(bind, cid, token, manifest, mode, queue_progress):
+def run_ocr(bind, cid, token, manifest, mode, queue_progress, proposal_options=None):
     def progress(processed=0, total=None):
         def update(_, row):
             advance(row, "PROCESSING_CV")
@@ -210,8 +213,15 @@ def run_ocr(bind, cid, token, manifest, mode, queue_progress):
             count = candidates_from_result(result)
             message(db, row, "assistant", "ocr", f"OCR đã tìm thấy {count} vùng trả lời. Hãy đối chiếu với ảnh."
                     if count else "OCR chưa xác định được vùng trả lời. Hãy khoanh vùng chữ trực tiếp trên ảnh.")
+            if proposal_options is not None and count:
+                advance(row, "ANALYZING")
+                row.job = {**row.job, "processed": 0, "total": None}
 
         write_job(bind, cid, token, complete)
+        if proposal_options is not None and candidates_from_result(result):
+            from . import proposal
+
+            proposal.run(bind, cid, token, proposal_options)
     except JobStopped:
         pass
     except Exception as error:
@@ -259,7 +269,12 @@ def assess_review(review, rubric, prompt, allow_openai, student_name=None):
                 import re
 
                 text = re.sub(re.escape(student_name), "[student]", text, flags=re.IGNORECASE)
-            return {**base, **analyze(prompt, text, rubric_data)}
+            result = analyze(prompt, text, rubric_data)
+            maxima = {criterion["id"]: criterion["max_points"] for criterion in rubric_data["criteria"]}
+            for entry in result["criteria"]:
+                entry["suggested_points"] = round(maxima[entry["criterion_id"]] * LEVEL_POINTS[entry["finding"]], 3)
+            points = round(sum(entry["suggested_points"] for entry in result["criteria"]), 3)
+            return {**base, **result, "suggested_points": points}
         except AnalysisUnavailable as error:
             return {**base, "feedback": "Chưa có phân tích OpenAI. Giáo viên có thể đối chiếu nội dung với rubric đã lưu.",
                     "provider_error": str(error), "evidence": redact(text)[:500]}

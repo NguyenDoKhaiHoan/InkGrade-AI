@@ -57,6 +57,15 @@
 .ws-message-text + .ws-message-text { margin-top:.45rem; }
 .ws-composer { display:grid; gap:.5rem; padding:.7rem; margin:.65rem; }
 .ws-composer textarea, .ws-review textarea, .ws-rubric textarea { resize:vertical; width:100%; min-width:0; }
+.ws-grade-settings { border-block:1px solid var(--ws-line); padding:.55rem 0; }
+.ws-grade-settings summary, .ws-proposal summary { cursor:pointer; }
+.ws-grade-settings summary ~ * { margin-top:.55rem; }
+.ws-grade-settings label:not(.ws-check), .ws-proposal > label { display:grid; gap:.3rem; }
+.ws-proposal { margin-top:.8rem; }
+.ws-proposal h2 { max-width:none; font-size:1.25rem; }
+.ws-proposal article { background:var(--ws-bg); overflow-wrap:anywhere; }
+.ws-proposal article button { justify-self:start; }
+.ws-proposal-criterion { margin-top:.55rem; }
 .ws-compose-actions { justify-content:end; }
 .ws-compose-actions select { max-width: 100%; }
 .ws-pill { display:inline-flex; align-items:center; gap:.5rem; background:var(--ws-wash); color:var(--ws-accent); border-radius:999px; padding:.3rem .65rem; font-size:.83rem; font-weight:730; }

@@ -28,7 +28,7 @@ export function AssessmentCard({ result }: { result: Assessment }) {
   return <section className="ws-card ws-assessment" aria-label="Kết quả phân tích">
     <h3>Nhận xét tham khảo</h3>
     <p>{result.feedback}</p>
-    {result.suggested_points !== null && <p>Điểm đối chiếu đáp án <strong>{result.suggested_points}</strong></p>}
+    {result.suggested_points !== null && <p>{result.provider === "openai" ? "Điểm đề xuất theo rubric" : "Điểm đối chiếu đáp án"} <strong>{result.suggested_points}</strong></p>}
     {result.provider_error && <p className="ws-warning" role="status">OpenAI chưa trả được phân tích ({result.provider_error}).</p>}
     {result.evidence && <blockquote>{result.evidence}</blockquote>}
     {result.criteria.length > 0 && <ul className="ws-findings">{result.criteria.map(item => <li key={item.criterion_id}>
@@ -200,6 +200,8 @@ export function TeacherAssessment({ result, maximum, onSave, busy }: {
   const [feedback, setFeedback] = useState("");
   return <form className="ws-card ws-rubric" onSubmit={event => { event.preventDefault(); onSave(Number(points), feedback.trim()); }}>
     <h3>Đánh giá độc lập của giáo viên</h3>
+    {result.suggested_points !== null && <button type="button" className="ws-primary" disabled={busy}
+      onClick={() => onSave(result.suggested_points!, "Đã xác nhận điểm đề xuất.")}>Xác nhận điểm đề xuất</button>}
     <label>Điểm do giáo viên nhập / {maximum}<input type="number" step="0.01" min="0" max={maximum}
       value={points} required onChange={event => setPoints(event.target.value)} /></label>
     <label>Nhận xét của giáo viên<textarea value={feedback} rows={2} maxLength={5000} required onChange={event => setFeedback(event.target.value)} /></label>

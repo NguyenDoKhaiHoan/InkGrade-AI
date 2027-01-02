@@ -7,7 +7,7 @@ from PIL import Image
 
 from app.integrations.nlp.openai_assessment import Analysis, AnalysisUnavailable, analyze, validate_evidence
 from app.modules.conversations import service
-from test_teacher_api import catalog, client, login
+from test_teacher_api import catalog, client, login, upload
 
 
 def body(response):
@@ -30,6 +30,110 @@ def await_state(client, url, state):
         assert row["state"] != "FAILED", row
         sleep(.03)
     pytest.fail(f"Expected {state}, received {row}")
+
+
+def stub_proposal_ocr(monkeypatch, *questions):
+    pytest.importorskip("ink_annotator.cv_release")
+    monkeypatch.setenv("INKGRADE_CV_MANIFEST", "fixture")
+    monkeypatch.setattr(service.cv, "configured_service", lambda path: None)
+    monkeypatch.setattr(service.cv, "recognize", lambda *args, **kwargs: {
+        "result": {"pages": [{"page_number": 1, "questions": list(questions)}]}, "previews": [],
+    })
+
+
+def test_chat_grades_the_whole_submission_and_teacher_confirms_once(client, catalog, monkeypatch):
+    classroom, students, exam = catalog
+    paper = upload(client, exam)
+    sid = paper.rsplit("/", 1)[1]
+    cid = body(client.post("/api/conversations", json={"submission_id": sid}))["id"]
+    url = f"/api/conversations/{cid}"
+    answers = [
+        {"candidate_id": f"answer-{q['number']}", "question_id": q["id"], "question_text": q["prompt"],
+         "raw_recognized_answer": q["reference_answer"], "resolved_prediction": {"answer_state": "answered"},
+         "confidence": {"recognition": .94}}
+        for q in exam["questions"]
+    ]
+    stub_proposal_ocr(monkeypatch, *answers)
+
+    def grade_open(prompt, transcript, rubric):
+        assert prompt == "Why?" and transcript == "Because."
+        return {"provider": "openai", "criteria": [{"criterion_id": rubric["criteria"][0]["id"],
+                 "finding": "supported", "evidence": [transcript], "feedback": "Matches the reference."}],
+                "feedback": "Reason found."}
+
+    monkeypatch.setattr(service, "analyze", grade_open)
+    body(client.post(url + "/messages", json={"content": "Hãy nhận diện và chấm bài", "allow_openai": True}))
+    await_state(client, url, "TEACHER_REVIEW_REQUIRED")
+    detail = body(client.get(url))
+    proposal = detail["proposal"]
+    assert detail["official"] is None and detail["reviews"] == []
+    assert proposal["suggested_points"] == 5
+    assert [row["provider"] for row in proposal["rows"]] == ["local", "openai"]
+    assert "Because." in body(client.post(url + "/messages", json={"content": "Giải thích câu 2"}))["content"]
+
+    results = f"/api/classrooms/{classroom}/results"
+    approval = {"assessment_id": proposal["assessment_id"], "student_id": students[0]["id"]}
+    endpoint = url + "/proposal/approve"
+    assert body(client.get(results)) == []
+    assert client.post(endpoint, json={"assessment_id": proposal["assessment_id"]}).json()["error"]["code"] == "STUDENT_REQUIRED"
+    saved = body(client.post(endpoint, json=approval))
+    assert saved["teacher_review"]["saved_to_class"]
+    assert body(client.post(endpoint, json=approval)) == saved
+    assert body(client.get(url))["official"]["points"] == 5
+    assert [(r["student_id"], r["confirmed_points"]) for r in body(client.get(results))] == [(students[0]["id"], 5)]
+    login(client, "binh")
+    assert client.post(endpoint, json=approval).status_code == 404
+
+
+def test_essay_proposal_requires_checking_uncertain_ocr_before_approval(client, monkeypatch):
+    cid = body(client.post("/api/conversations", json={"title": "Essay"}))["id"]
+    url = f"/api/conversations/{cid}"
+    body(client.post(url + "/files/submission", files={"file": ("essay.png", picture())}))
+    essay = {"candidate_id": "writing", "question_id": None, "question_type": "written",
+             "question_text": "Write a paragraph about cycling to school.",
+             "raw_recognized_answer": "I cycle to school in the morning.",
+             "raw_prediction": {"kind": "ruled_writing_task", "answer_lines": [{"text": "I cycle to school", "needs_review": True}]},
+             "resolved_prediction": {"answer_state": "answered"}}
+    stub_proposal_ocr(monkeypatch, essay)
+
+    def grade_essay(prompt, transcript, rubric):
+        assert prompt == essay["question_text"]
+        return {"provider": "openai", "criteria": [
+            {"criterion_id": item["id"], "finding": "supported" if index < 2 else "partial",
+             "evidence": [transcript], "feedback": "Grounded in OCR."}
+            for index, item in enumerate(rubric["criteria"])], "feedback": "Review the transcript."}
+
+    monkeypatch.setattr(service, "analyze", grade_essay)
+    body(client.post(url + "/process", json={"request_id": "essay-probe", "grade_after_ocr": True,
+                                           "writing_rubric": True, "allow_openai": True}))
+    await_state(client, url, "TEACHER_REVIEW_REQUIRED")
+    proposal = body(client.get(url))["proposal"]
+    assert proposal["suggested_points"] == 8
+    assert proposal["rows"][0]["check_ocr"]
+    approve = url + "/proposal/approve"
+    payload = {"assessment_id": proposal["assessment_id"]}
+    assert client.post(approve, json=payload).json()["error"]["code"] == "OCR_REVIEW_REQUIRED"
+    confirmed = body(client.post(approve, json={**payload, "checked_rows": ["writing"]}))
+    assert not confirmed["teacher_review"]["saved_to_class"]
+    assert body(client.get(url))["state"] == "COMPLETED"
+
+
+def test_missing_exam_answer_blocks_approval(client, catalog, monkeypatch):
+    _, _, exam = catalog
+    cid = body(client.post("/api/conversations", json={"exam_id": exam["id"]}))["id"]
+    url = f"/api/conversations/{cid}"
+    body(client.post(url + "/files/submission", files={"file": ("scan.png", picture())}))
+    stub_proposal_ocr(monkeypatch, {
+        "candidate_id": "answer-1", "question_id": exam["questions"][0]["id"], "raw_recognized_answer": "goes",
+        "resolved_prediction": {"answer_state": "answered"}, "confidence": {"recognition": .91},
+    })
+    body(client.post(url + "/process", json={"request_id": "missing-region", "grade_after_ocr": True}))
+    await_state(client, url, "TEACHER_REVIEW_REQUIRED")
+    proposal = body(client.get(url))["proposal"]
+    assert proposal["suggested_points"] is None and proposal["maximum"] == 5
+    assert [row["suggested_points"] for row in proposal["rows"]] == [2, None]
+    approval = client.post(url + "/proposal/approve", json={"assessment_id": proposal["assessment_id"]})
+    assert approval.json()["error"]["code"] == "MISSING_POINTS"
 
 
 def test_conversation_pipeline_keeps_raw_evidence_and_official_grade_separate(client, catalog, monkeypatch):
