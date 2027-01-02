@@ -221,12 +221,19 @@ export function WorkspacePage() {
     const draft = message;
     const content = draft.trim();
     if (working || (!content && !files.length)) return;
+    setMessage("");
+    composer.current?.focus();
     void perform(async () => {
-      const id = await ensureConversation(content);
-      const target = await flushFiles(id);
-      if (content) {
-        await http.post(`${target}/messages`, { json: { content, candidate_id: selected || null, mode, ...proposalOptions } });
-        setMessage(currentDraft => currentDraft === draft ? "" : currentDraft);
+      let id: string;
+      try {
+        id = await ensureConversation(content);
+        const target = await flushFiles(id);
+        if (content) {
+          await http.post(`${target}/messages`, { json: { content, candidate_id: selected || null, mode, ...proposalOptions } });
+        }
+      } catch (cause) {
+        setMessage(currentDraft => currentDraft || draft);
+        throw cause;
       }
       await load(id); await updateHistory();
     });

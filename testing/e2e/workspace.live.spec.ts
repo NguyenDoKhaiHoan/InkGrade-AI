@@ -68,6 +68,51 @@ test("workspace gửi bằng Enter và xóa tin nhắn đã gửi", async ({ pag
   await expect(page).toHaveURL(/\/workspace$/);
 });
 
+test("workspace xóa ngay nội dung ô nhập khi bấm Gửi", async ({ page }) => {
+  test.skip(!credentials, "Requires a local backend and teacher account");
+  await login(page);
+  const editor = page.getByLabel("Tin nhắn cho InkGrade");
+  const send = page.getByRole("button", { name: "Gửi", exact: true });
+  const message = "Kiểm tra ô nhập khi bấm nút Gửi";
+  let releaseRequest!: () => void;
+  const pendingRequest = new Promise<void>(resolve => { releaseRequest = resolve; });
+  await page.route("**/api/conversations/*/messages", async route => {
+    await pendingRequest;
+    await route.fulfill({ status: 503, json: { detail: "Gửi thất bại trong lượt thử" } });
+  }, { times: 1 });
+
+  await editor.fill(message);
+  await send.click();
+  try {
+    await expect(editor).toHaveValue("");
+    await expect(editor).toBeFocused();
+  } finally {
+    releaseRequest();
+  }
+  await expect(editor).toHaveValue(message);
+
+  let releaseRetry!: () => void;
+  const pendingRetry = new Promise<void>(resolve => { releaseRetry = resolve; });
+  await page.route("**/api/conversations/*/messages", async route => {
+    await pendingRetry;
+    await route.continue();
+  }, { times: 1 });
+  await send.click();
+  const nextDraft = "Tin nhắn đang soạn tiếp";
+  try {
+    await expect(editor).toHaveValue("");
+    await editor.fill(nextDraft);
+  } finally {
+    releaseRetry();
+  }
+  await expect(page.locator("article.ws-teacher").getByText(message, { exact: true })).toBeVisible();
+  await expect(editor).toHaveValue(nextDraft);
+
+  await page.getByRole("button", { name: "Xóa hội thoại", exact: true }).click();
+  await page.getByRole("alertdialog").getByRole("button", { name: "Xóa", exact: true }).click();
+  await expect(page).toHaveURL(/\/workspace$/);
+});
+
 test("workspace nhận ảnh thật, lưu bản chép, rubric và đánh giá độc lập", async ({ page }) => {
   test.skip(!credentials || !sample, "Requires a local backend and permitted sample image");
   test.setTimeout(420000);
