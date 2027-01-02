@@ -11,6 +11,26 @@ from app.integrations.computer_vision import routes
 from app.main import app
 
 
+def test_unpaired_mcq_keeps_split_question_headings_and_option_only_prefixes():
+    layout = pytest.importorskip("ink_annotator.layout_parser_v2")
+    rows = [
+        layout.TextLine((20, 20, 105, 38), "Question 23:"),
+        layout.TextLine((20, 40, 185, 58), "Which word best fits the sentence?"),
+        layout.TextLine((37, 64, 344, 82), "A. cold     B. warm     C. hot     D. freezing"),
+        layout.TextLine((20, 110, 135, 128), "Question 24 A each"),
+        layout.TextLine((163, 110, 350, 128), "B. both     C. every     D. some"),
+        layout.TextLine((20, 150, 215, 168), "Question 25: What happened next?"),
+        layout.TextLine((37, 171, 340, 189), "A. one     B. two     C. three     D. four"),
+    ]
+
+    parsed = layout.parse_layout(rows, 380, 240, unpaired_review=True)["questions"]
+
+    assert [item["question_id"] for item in parsed] == ["23", "24", "25"]
+    assert parsed[0]["text"] == "Which word best fits the sentence?"
+    assert set(option["label"] for option in parsed[0]["options"]) == set("ABCD")
+    assert set(option["label"] for option in parsed[1]["options"]) == set("ABCD")
+
+
 def test_ruled_essay_excludes_the_dark_page_edge_from_short_line_crops():
     writing = pytest.importorskip("ink_annotator.ruled_writing")
     cv2 = pytest.importorskip("cv2")

@@ -7,12 +7,11 @@ from statistics import median
 import cv2
 import numpy as np
 
-from .layout_parser_v2 import LABELS, _box, _options
+from .layout_parser_v2 import LABELS, QUESTION_WITHOUT_NUMBER, _box, _options
 from .mcq_layout import TextLine
 
 
 _NUMBER = re.compile(r"^\s*(?:questions?|questio|câu|cau|q)\s*([1-9]\d{0,2})\s*[:.)-]", re.I)
-_MISSING_PREFIX = re.compile(r"^\s*(?:questions?|câu|cau)\s*[:.)-]\s*", re.I)
 _OPTION = re.compile(r"^\s*\(?([A-D])(?:[.):]|\s*$)", re.I)
 _MAX_JOBS = 16
 
@@ -42,7 +41,7 @@ def _number_line(question, lines, anchors, typical):
     box = question["bbox"]
     if question["text"]:
         return next((row for row in lines if abs(row.box[0]-box[0]) < .3*typical and
-                     abs(_mid_y(row.box)-_mid_y(box)) < .45*typical and _MISSING_PREFIX.match(row.text)), None)
+                     abs(_mid_y(row.box)-_mid_y(box)) < .45*typical and QUESTION_WITHOUT_NUMBER.match(row.text)), None)
     option_y = min(_mid_y(item["label_bbox"]) for item in question["options"])
     left = median(anchor[0] for anchor in anchors)
     nearby = [row for row in lines if .45*typical <= option_y-_mid_y(row.box) <= 1.8*typical and
@@ -166,7 +165,7 @@ def retry_missing_labels(image, lines, layout, read_crops, config):
             number_box = [x, y, min(r, x+number_width+.22*(b-y)), b]
             audit["bbox_xyxy"] = number_box
             if prior is None:
-                question.update(bbox=list(job.line.box), text=_MISSING_PREFIX.sub("", question.get("text") or ""))
+                question.update(bbox=list(job.line.box), text=QUESTION_WITHOUT_NUMBER.sub("", question.get("text") or ""))
             question.update(question_id=result, number_bbox=number_box, number_source="focused_printed_ocr")
             resolved = {"missing_question_number", "unidentified_following_option_group", "question_text_unavailable"}
         else:

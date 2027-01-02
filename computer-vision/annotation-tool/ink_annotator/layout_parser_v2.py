@@ -16,6 +16,9 @@ from .mcq_layout import LABELS, TextLine, merge_boxes
 NUMBER = re.compile(r"^\s*(?:(?:questions?|q|câu|cau)\s*)?(?P<num>[0-9]{1,3})\s*[.):-]\s*(?=[^\W\d_])", re.I)
 QUOTED_NUMBER = re.compile(r"""^\s*(?:questions?|q|câu|cau)\s*(?P<num>[0-9]{1,3})\s*[.):-]\s*(?=["'“‘«]\s*[^\W\d_])""", re.I)
 NUMBER_UNPUNCTUATED = re.compile(r"^\s*(?:(?:questions?|q|câu|cau)\s*)?(?P<num>[0-9]{1,3})\s+(?=[^\W\d_])", re.I)
+NUMBER_HEADING = re.compile(r"^\s*(?:question|câu|cau)\s+(?P<num>[1-9]\d{0,2})\s*[.):-]\s*$", re.I)
+NUMBER_BEFORE_OPTION = re.compile(r"^\s*(?:question|câu|cau)\s+(?P<num>[1-9]\d{0,2})\s+(?=[A-D][.):]?\s+\w)", re.I)
+QUESTION_WITHOUT_NUMBER = re.compile(r"^\s*(?:question|câu|cau)(?:\s*[:.)-]\s*|\s+(?=[^\W\d_]))", re.I)
 NUMBER_GLYPH = re.compile(r"^\s*(?P<num>[lI|])\s*[.)]\s*(?=[^\W\d_])")
 OPTION = re.compile(r"(?<!\w)(?:\((?P<wrapped>[A-D])\)|(?P<label>[A-D])\s*[.)：:])(?=\s|\w|$)")
 LEADING = re.compile(r"^\s*\(?([A-Da-d])(?:[.)：:_,]+\s*|\s+|$)")
@@ -47,8 +50,12 @@ def _number(line, cfg, *, unpaired_review=False):
         match = QUOTED_NUMBER.match(text)
     if match is not None:
         return str(int(match["num"])), match.end(), "printed_number"
+    if unpaired_review and (match := NUMBER_HEADING.fullmatch(text)):
+        return match["num"], match.end(), "printed_number_heading"
     if not cfg.recover_numbers:
         return None
+    if unpaired_review and (match := NUMBER_BEFORE_OPTION.match(text)):
+        return match["num"], match.end(), "ocr_prefix_recovery"
     match = NUMBER_UNPUNCTUATED.match(text) or NUMBER_GLYPH.match(text)
     if not match or len(LETTERS.findall(text[match.end():])) < 3:
         return None
@@ -199,7 +206,7 @@ def parse_layout(lines, width, height, *, gray=None, config=LayoutConfig(), unpa
             column = _column(row.box[0], borders)
             known = grouped.get(column, [])
             earlier = [q for q in known if q["question_id"] is not None and q["bbox"][1] < row.box[1]-2.4*typical]
-            if unpaired_review and not re.match(r"^\s*(?:question|câu|cau)\s*[:.)-]", row.text, re.I):
+            if unpaired_review and not QUESTION_WITHOUT_NUMBER.match(row.text):
                 continue
             if (id(row) in by_line or not earlier or row.box[2]-row.box[0] < 5*typical or
                     len(LETTERS.findall(row.text)) < 5 or _options(row, 0, None, config)):
@@ -273,10 +280,17 @@ def parse_layout(lines, width, height, *, gray=None, config=LayoutConfig(), unpa
             _, option = min(continuations, key=lambda item: item[0])
             option["bbox"] = merge_boxes([option["bbox"], row.box])
             option["text"] = " ".join((option["text"], row.text.strip())).strip()
-        elif not target["options"] and row.box[1]-target["bbox"][3] <= .65*typical and (
-                abs(row.box[0]-(target["number_bbox"] or target["bbox"])[2]) <= 1.5*typical):
-            target["bbox"] = merge_boxes([target["bbox"], row.box])
-            target["text"] += " "+row.text.strip()
+        else:
+            start_of_options = min((item["bbox"][1] for item in target["options"]), default=float("inf"))
+            before_options = row.box[3] <= start_of_options+.12*typical
+            after_heading = (target["number_source"] == "printed_number_heading" and before_options
+                             and not INSTRUCTION.match(row.text)
+                             and abs(row.box[0]-target["_line"].box[0]) <= .75*typical)
+            after_number = (not target["options"]
+                            and abs(row.box[0]-(target["number_bbox"] or target["bbox"])[2]) <= 1.5*typical)
+            if row.box[1]-target["bbox"][3] <= .65*typical and (after_heading or after_number):
+                target["bbox"] = merge_boxes([target["bbox"], row.box])
+                target["text"] = " ".join((target["text"], row.text.strip())).strip()
     questions = [q for col in sorted(grouped) for q in grouped[col]]
     if unpaired_review:
         _attach_underlined_labels(rows, questions, borders, typical)

@@ -1023,8 +1023,11 @@ class ReleaseService:
                     confidence["option_style"] = q["option_style"]
                 else:
                     evidence = {label: circle_evidence(gray, box, pad_y=self.config.pad_y) for label, box in option_boxes.items()}
+                reviewable_layout = {"inline_option_geometry_requires_review"}
+                if q.get("number_source") == "printed_number_heading":
+                    reviewable_layout.add("question_text_unavailable")
                 identified = (q["question_id"] is not None and len(q["options"]) == 4 and
-                              (q.get("complete") or set(q.get("warnings", ())) == {"inline_option_geometry_requires_review"}))
+                              set(q.get("warnings", ())).issubset(reviewable_layout))
                 status, candidates, reason = resolve_unpaired_circle(evidence, identified=identified,
                                                                      classifier_rows=q["raw_classifier"],
                                                                      expanded_search=standalone)
