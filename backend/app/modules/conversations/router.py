@@ -21,6 +21,7 @@ from app.integrations.nlp.openai_assessment import AnalysisUnavailable, openai_s
 from app.modules.auth.router import Auth
 
 from . import proposal, service as svc
+from .answer_files import read_answer_file
 from .documents import MAX_UPLOAD, checked_file, extract_notes
 from .schemas import (ApproveProposal, Assess, ConfirmRubric, Create, MessageInput, Process, ProposalOptions, Rename,
                       Review, Role, RubricInput, ScoreAnswerKey, StartProposal, SuggestAnswerKey, TeacherReview)
@@ -114,9 +115,7 @@ async def upload_body(request):
         yield chunk
 
 
-@router.post("/{cid}/files/{role}", status_code=201)
-async def upload(cid: str, role: Role, request: Request, db: Db, auth: Auth):
-    svc.owned(db, auth, cid)
+async def read_conversation_file(request, role):
     if not request.headers.get("content-type", "").lower().startswith("multipart/form-data"):
         raise ApiError(415, "UPLOAD_FORMAT", "Dùng biểu mẫu multipart để tải tệp.")
     try:
@@ -129,11 +128,17 @@ async def upload(cid: str, role: Role, request: Request, db: Db, auth: Auth):
         file = form.get("file")
         if not isinstance(file, UploadFile):
             raise ApiError(422, "FILE_REQUIRED", "Hãy chọn tệp.")
-        name, media, data = checked_file(file.filename, await file.read(MAX_UPLOAD+1), role)
-        if role == "answer_key" and name == proposal.ANSWER_KEY_NAME:
-            raise ApiError(422, "BAD_FILE_NAME", "Dùng ô nhập đáp án trắc nghiệm để cập nhật đáp án của hội thoại.")
+        return checked_file(file.filename, await file.read(MAX_UPLOAD+1), role)
     finally:
         await form.close()
+
+
+@router.post("/{cid}/files/{role}", status_code=201)
+async def upload(cid: str, role: Role, request: Request, db: Db, auth: Auth):
+    svc.owned(db, auth, cid)
+    name, media, data = await read_conversation_file(request, role)
+    if role == "answer_key" and name == proposal.ANSWER_KEY_NAME:
+        raise ApiError(422, "BAD_FILE_NAME", "Dùng ô nhập đáp án trắc nghiệm để cập nhật đáp án của hội thoại.")
     row = svc.owned(db, auth, cid, lock=True)
     editable(row)
     if role in {"submission", "original"} and (row.raw_result or row.reviews):
@@ -438,6 +443,13 @@ def score_answer_key(cid: str, body: ScoreAnswerKey, db: Db, auth: Auth, tasks: 
     proposal.save_answer_key(db, row, body)
     options = body.model_dump(include=set(ProposalOptions.model_fields))
     return start_proposal(db, row, tasks, body.request_id, options)
+
+
+@router.post("/{cid}/proposal/import-answer-key")
+async def import_answer_key(cid: str, request: Request, db: Db, auth: Auth):
+    standalone_choices(svc.owned(db, auth, cid))
+    name, _, data = await read_conversation_file(request, "answer_key")
+    return read_answer_file(name, data)
 
 
 @router.post("/{cid}/proposal/suggest-answer-key")

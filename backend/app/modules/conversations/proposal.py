@@ -22,8 +22,8 @@ from .schemas import RubricInput
 ANSWER_KEY_NAME = "inkgrade-answer-key.json"
 
 
-def save_answer_key(db, conversation, body):
-    text = re.sub(r"(?<=\d)[ \t]*[:.)=-]?[ \t]*(?=[A-D]\b)", ":", body.entries.upper())
+def parse_answer_entries(entries):
+    text = re.sub(r"(?<=\d)\s*[:.)=-]?\s*(?=[A-D]\b)", ":", entries.upper())
     answers = {}
     for entry in re.split(r"[\s;,]+", text):
         if not entry:
@@ -34,6 +34,11 @@ def save_answer_key(db, conversation, body):
         answers[match[1]] = "/".join(dict.fromkeys(match[2].split("/")))
     if not answers:
         raise ApiError(422, "BAD_ANSWER_KEY", "Nhập ít nhất một đáp án theo mẫu 1:A.")
+    return answers
+
+
+def save_answer_key(db, conversation, body):
+    answers = parse_answer_entries(body.entries)
     data = json.dumps({"answers": answers, "points_per_question": float(body.points_per_question)}).encode("utf-8")
     existing = db.scalar(select(ConversationFile).filter_by(
         conversation_id=conversation.id, role="answer_key", file_name=ANSWER_KEY_NAME,

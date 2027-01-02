@@ -34,4 +34,6 @@ $env:VITE_API_PROXY_TARGET='http://127.0.0.1:8001'
 
 Với bài trắc nghiệm tải trực tiếp vào Trợ lý, mở **Bảng điểm đề xuất → Nhập đáp án trắc nghiệm**. Nhập đáp án theo mẫu `1:A 2:C 3:B/D` và điểm mỗi câu, rồi chọn **Dùng đáp án và chấm**. Bảng hiển thị điểm trên phần đã ghép đúng số câu và đọc được phương án.
 
+Nút **Tải tệp đáp án** đọc sẵn đáp án của một mã đề từ TXT, CSV, JSON, Word hoặc PDF có lớp văn bản. CSV dùng hai cột **Câu** và **Đáp án**. Kiểm tra các đáp án đã đọc và điểm mỗi câu rồi bấm **Dùng đáp án và chấm**.
+
 **Đề xuất đáp án bằng GPT-4o** đọc đề gốc đã đính kèm hoặc văn bản đề gốc được dán vào ô. Kiểm tra và bổ sung đáp án trước khi dùng. Với bài tự luận, mở **Chi tiết từng câu → Bản chép và căn cứ chấm** để xem nhận xét ngữ pháp và gợi ý sửa.

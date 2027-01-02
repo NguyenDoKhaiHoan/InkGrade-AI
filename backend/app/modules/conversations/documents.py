@@ -33,7 +33,10 @@ def extract_notes(data, suffix):
             if entry.file_size > MAX_TEXT:
                 raise ValueError("Document text is too large")
             tree = ElementTree.fromstring(document.read(entry))
-        return "\n".join(item.text or "" for item in tree.iter("{*}t"))[:20000]
+            return "\n".join(
+                "".join(item.text or "" for item in paragraph.findall(".//{*}t"))
+                for paragraph in tree.findall(".//{*}p")
+            )[:20000]
     return data.decode("utf-8-sig")[:20000]
 
 
@@ -51,7 +54,7 @@ def checked_file(filename, data, role):
                 with pdf(data):
                     pass
             return name, "application/pdf", data
-        if suffix in {".txt", ".json", ".docx"} and notes and len(data) <= MAX_TEXT:
+        if (suffix in {".txt", ".json", ".docx"} or suffix == ".csv" and role == "answer_key") and notes and len(data) <= MAX_TEXT:
             extract_notes(data, suffix)
             return name, "application/octet-stream", data
         if suffix not in {".png", ".jpg", ".jpeg"} or notes:

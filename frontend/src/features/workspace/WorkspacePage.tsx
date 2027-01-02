@@ -6,7 +6,7 @@ import { useCatalog } from "../../stores/catalog";
 import { DocumentPanel } from "./DocumentPanel";
 import { ProposalCard } from "./ProposalCard";
 import { AssessmentCard, ReviewPanel, TeacherAssessment } from "./ReviewPanel";
-import { activeStates, numberLabel, roles, states, type Attachment, type Candidate, type Conversation, type Detail, type Progress, type Role, type SuggestedKey } from "./types";
+import { activeStates, numberLabel, roles, states, type Attachment, type Candidate, type Conversation, type Detail, type ImportedAnswerKey, type Progress, type Role, type SuggestedKey } from "./types";
 import "./workspace.css";
 
 const root = "/conversations";
@@ -336,6 +336,11 @@ export function WorkspacePage() {
           {current?.proposal && <ProposalCard key={current.proposal.assessment_id} proposal={current.proposal}
             students={students.filter(item => item.classroomId === exam?.classroomId)}
             needsStudent={Boolean(current.student_required)} linked={Boolean(current.submission_id)} busy={working || active}
+            onImportKey={canUseAnswerKey ? file => {
+              const form = new FormData();
+              form.append("file", file);
+              return http.post<ImportedAnswerKey>(`${base}/proposal/import-answer-key`, { form });
+            } : undefined}
             onSaveKey={canUseAnswerKey ? (entries, points) => void perform(async () => {
                 await http.put(`${base}/proposal/answer-key`, { json: { entries, points_per_question: points,
                   request_id: crypto.randomUUID(), ...proposalOptions } });

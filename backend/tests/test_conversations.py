@@ -1,6 +1,7 @@
 from io import BytesIO
 from time import monotonic, sleep
 from types import SimpleNamespace
+from zipfile import ZipFile
 
 import pytest
 from PIL import Image
@@ -77,6 +78,23 @@ def test_standalone_answer_key_uses_printed_numbers_and_keeps_partial_scores(cli
     ])
     body(client.post(url + "/process", json={"request_id": "choice-pages"}))
     await_state(client, url, "OCR_REVIEW_REQUIRED")
+    imported = url + "/proposal/import-answer-key"
+    csv_bytes = "Câu,Đáp án\n1,A\n2,B/C\n3,D\n".encode("utf-8-sig")
+    csv_key = body(client.post(imported, files={"file": ("ma-402.csv", csv_bytes)}))
+    assert csv_key == {"filename": "ma-402.csv", "entries": "1:A 2:B/C 3:D", "count": 3, "points_per_question": None}
+    json_key = body(client.post(imported, files={"file": ("ma-402.json",
+        b'{"points_per_question":0.2,"answers":{"1":"A","2":"B/C","3":"D"}}')}))
+    assert json_key["points_per_question"] == .2
+    word = BytesIO()
+    with ZipFile(word, "w") as archive:
+        archive.writestr("word/document.xml",
+            '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>'
+            '<w:p><w:r><w:t>1:</w:t></w:r><w:r><w:t>A</w:t></w:r></w:p>'
+            '<w:p><w:r><w:t>2 B/C</w:t></w:r></w:p></w:body></w:document>')
+    word_key = body(client.post(imported, files={"file": ("ma-402.docx", word.getvalue())}))
+    assert word_key["entries"] == "1:A 2:B/C"
+    assert client.post(imported, files={"file": ("hai-ma-de.txt", b"1:A 2:B\n1:D 2:A")}).status_code == 422
+    assert client.post(imported, files={"file": ("hai-ma-de.csv", b"question,402,403\n1,A,B")}).status_code == 422
     suggest = url + "/proposal/suggest-answer-key"
     assert client.post(suggest, json={}).status_code == 422
     monkeypatch.setattr(conversations, "suggest_key", lambda text: {
@@ -86,7 +104,7 @@ def test_standalone_answer_key_uses_printed_numbers_and_keeps_partial_scores(cli
     assert draft["questions"][0]["option"] == "C"
     assert body(client.get(url))["proposal"] is None
     target = url + "/proposal/answer-key"
-    payload = {"entries": "1.A 2:B/C; 3 D", "points_per_question": "0.2", "request_id": "choice-key"}
+    payload = {"entries": csv_key["entries"], "points_per_question": ".2", "request_id": "choice-key"}
     assert client.put(target, json={**payload, "entries": "2:C 2:B"}).status_code == 422
     body(client.put(target, json=payload))
     await_state(client, url, "TEACHER_REVIEW_REQUIRED")

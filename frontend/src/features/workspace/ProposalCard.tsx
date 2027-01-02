@@ -1,8 +1,8 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { errorMessage } from "../../services/errors";
-import type { Proposal, SuggestedKey } from "./types";
+import type { ImportedAnswerKey, Proposal, SuggestedKey } from "./types";
 
-export function ProposalCard({ proposal, students, needsStudent, linked, busy, onSelect, onApprove, onSaveKey, onSuggestKey }: {
+export function ProposalCard({ proposal, students, needsStudent, linked, busy, onSelect, onApprove, onSaveKey, onImportKey, onSuggestKey }: {
   proposal: Proposal;
   students: { id: string; name: string }[];
   needsStudent: boolean;
@@ -11,6 +11,7 @@ export function ProposalCard({ proposal, students, needsStudent, linked, busy, o
   onSelect: (id: string) => void;
   onApprove: (checkedRows: string[], studentId?: string) => void;
   onSaveKey?: (entries: string, points: string) => void;
+  onImportKey?: (file: File) => Promise<ImportedAnswerKey>;
   onSuggestKey?: (originalText: string) => Promise<SuggestedKey>;
 }) {
   const [checked, setChecked] = useState<string[]>([]);
@@ -22,12 +23,31 @@ export function ProposalCard({ proposal, students, needsStudent, linked, busy, o
   const [suggestion, setSuggestion] = useState<SuggestedKey | null>(null);
   const [suggesting, setSuggesting] = useState(false);
   const [suggestionError, setSuggestionError] = useState("");
+  const answerFile = useRef<HTMLInputElement>(null);
+  const [importing, setImporting] = useState(false);
+  const [importNotice, setImportNotice] = useState("");
+  const [importError, setImportError] = useState("");
   const scored = proposal.rows.filter(row => row.suggested_points !== null);
   const subtotal = Number(scored.reduce((sum, row) => sum + (row.suggested_points ?? 0), 0).toFixed(2));
   const subtotalMaximum = Number(scored.reduce((sum, row) => sum + (row.maximum ?? 0), 0).toFixed(2));
   const pending = proposal.rows.length - scored.length;
   const unchecked = proposal.rows.filter(row => row.check_ocr && !checked.includes(row.id)).length;
   const ready = proposal.suggested_points !== null && unchecked === 0;
+
+  async function importKey(file?: File) {
+    if (!file || !onImportKey) return;
+    setImporting(true);
+    setImportNotice("");
+    setImportError("");
+    try {
+      const key = await onImportKey(file);
+      setEntries(key.entries);
+      if (key.points_per_question !== null) setPoints(String(key.points_per_question));
+      setImportNotice(`Đã đọc ${key.count} đáp án từ ${key.filename}.`);
+    } catch (cause) { setImportError(errorMessage(cause)); }
+    finally { setImporting(false); }
+  }
+
   return <section className="ws-card ws-proposal" aria-label="Bảng điểm đề xuất">
     <h2>Bảng điểm đề xuất</h2>
     <p>{proposal.label}</p>
@@ -37,18 +57,27 @@ export function ProposalCard({ proposal, students, needsStudent, linked, busy, o
     {onSaveKey && <details className="ws-grade-settings" open={!proposal.answer_key}>
       <summary>{proposal.answer_key ? "Sửa đáp án trắc nghiệm" : "Nhập đáp án trắc nghiệm"}</summary>
       <form className="ws-key-form" onSubmit={event => { event.preventDefault(); onSaveKey(entries.trim(), points); }}>
+        {onImportKey && <>
+          <input ref={answerFile} hidden type="file" accept=".txt,.csv,.json,.pdf,.docx" aria-label="Tệp đáp án"
+            onChange={event => { void importKey(event.currentTarget.files?.[0]); event.currentTarget.value = ""; }} />
+          <button type="button" disabled={busy || suggesting || importing} onClick={() => answerFile.current?.click()}>
+            {importing ? "Đang đọc đáp án…" : "Tải tệp đáp án"}
+          </button>
+          {importNotice && <p role="status">{importNotice}</p>}
+          {importError && <p role="alert" className="ws-warning">{importError}</p>}
+        </>}
         <label>Đáp án theo số câu<textarea rows={3} placeholder="1:A 2:C 3:B" required maxLength={16000}
           value={entries} onChange={event => setEntries(event.target.value)} /></label>
         <label>Điểm mỗi câu<input type="number" step="0.01" min="0.01" max="100" required value={points}
           onChange={event => setPoints(event.target.value)} /></label>
-        <button type="submit" className="ws-primary" disabled={busy || suggesting || !entries.trim()}>Dùng đáp án và chấm</button>
+        <button type="submit" className="ws-primary" disabled={busy || suggesting || importing || !entries.trim()}>Dùng đáp án và chấm</button>
       </form>
       {onSuggestKey && <details className="ws-key-suggestion">
         <summary>Đề xuất đáp án bằng GPT-4o</summary>
         <label>Nội dung đề gốc<textarea rows={4} maxLength={30000}
           placeholder="Dán đề gồm số câu, các phương án và đoạn đọc nếu có"
           value={originalText} onChange={event => setOriginalText(event.target.value)} /></label>
-        <button type="button" disabled={busy || suggesting} onClick={async () => {
+        <button type="button" disabled={busy || suggesting || importing} onClick={async () => {
           setSuggesting(true);
           setSuggestionError("");
           try {

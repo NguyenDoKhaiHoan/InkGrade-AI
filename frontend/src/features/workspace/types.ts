@@ -2,6 +2,7 @@ export type Role = "submission" | "original" | "answer_key" | "rubric";
 export type Kind = "written" | "fill_blank" | "rewrite" | "multiple_choice" | "true_false";
 export type Mark = "A" | "B" | "C" | "D";
 export type SuggestedKey = { model: string; questions: { number: number; option: Mark | null; explanation: string }[] };
+export type ImportedAnswerKey = { filename: string; entries: string; count: number; points_per_question: number | null };
 export type AnswerState = "answered" | "blank" | "ambiguous" | "multiple_selected" | "unknown";
 
 export type Conversation = { id: string; title: string; state: string; exam_id: string | null;
