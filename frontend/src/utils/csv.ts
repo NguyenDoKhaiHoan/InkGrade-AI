@@ -1,7 +1,7 @@
 /** Ô CSV an toàn: bọc ngoặc kép và chặn công thức bảng tính. */
 export function csvCell(value: string | number): string {
   let text = String(value);
-  if (/^[=+\-@]/.test(text)) text = `'${text}`;
+  if (/^[\t\r\n]|^\s*[=+\-@]/.test(text)) text = `'${text}`;
   return `"${text.replace(/"/g, '""')}"`;
 }
 

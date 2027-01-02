@@ -3,15 +3,29 @@ import { Link, useSearchParams } from "react-router";
 import { errorMessage } from "../../services/errors";
 import { http } from "../../services/http";
 import { useCatalog } from "../../stores/catalog";
+import { downloadCsv } from "../../utils/csv";
+import { AnswerKeyForm } from "./AnswerKeyForm";
 import { DocumentPanel } from "./DocumentPanel";
 import { ProposalCard } from "./ProposalCard";
 import { AssessmentCard, ReviewPanel, TeacherAssessment } from "./ReviewPanel";
-import { activeStates, numberLabel, roles, states, type Attachment, type Candidate, type Conversation, type Detail, type ImportedAnswerKey, type Progress, type Role, type SuggestedKey } from "./types";
+import { activeStates, numberLabel, roles, states, type Attachment, type Candidate, type Conversation, type Detail, type ImportedAnswerKey, type Progress, type Proposal, type Role, type SuggestedKey } from "./types";
 import "./workspace.css";
 
 const root = "/conversations";
 type PendingFile = { id: string; file: File; role: Role };
 type Caps = { ocr_configured: boolean; openai: { configured: boolean; sdk_available: boolean; model: string } };
+
+function downloadProposal(title: string, proposal: Proposal) {
+  const header = ["Câu", "Bài làm đã đọc", "Đáp án", "Điểm đề xuất", "Điểm tối đa", "Trạng thái", "Nhận xét"];
+  const rows = proposal.rows.map(row => [
+    row.number, row.transcript, proposal.answer_key?.answers[row.number] ?? "",
+    row.suggested_points ?? "", row.maximum ?? "",
+    proposal.teacher_review ? "Đã xác nhận"
+      : row.suggested_points === null || row.check_ocr ? "Cần đối chiếu" : "Đã chấm nháp",
+    row.feedback,
+  ]);
+  downloadCsv(`Bảng kết quả - ${title}.csv`, [header, ...rows]);
+}
 
 function MessageText({ text }: { text: string }) {
   return <>{text.split(/\n\n/).map((paragraph, index) => <p key={index} className="ws-message-text">{
@@ -336,19 +350,7 @@ export function WorkspacePage() {
           {current?.proposal && <ProposalCard key={current.proposal.assessment_id} proposal={current.proposal}
             students={students.filter(item => item.classroomId === exam?.classroomId)}
             needsStudent={Boolean(current.student_required)} linked={Boolean(current.submission_id)} busy={working || active}
-            onImportKey={canUseAnswerKey ? file => {
-              const form = new FormData();
-              form.append("file", file);
-              return http.post<ImportedAnswerKey>(`${base}/proposal/import-answer-key`, { form });
-            } : undefined}
-            onSaveKey={canUseAnswerKey ? (entries, points) => void perform(async () => {
-                await http.put(`${base}/proposal/answer-key`, { json: { entries, points_per_question: points,
-                  request_id: crypto.randomUUID(), ...proposalOptions } });
-                await load(); await updateHistory();
-              }) : undefined}
-            onSuggestKey={canUseAnswerKey && canUseOpenAI ? originalText => http.post<SuggestedKey>(
-              `${base}/proposal/suggest-answer-key`, { json: { original_text: originalText } },
-            ) : undefined}
+            needsAnswerKey={canUseAnswerKey}
             onSelect={id => { setContextOpen(true); setSelected(id); }}
             onApprove={(checkedRows, studentId) => void perform(async () => {
               await http.post(`${base}/proposal/approve`, { json: { assessment_id: current.proposal?.assessment_id,
@@ -370,6 +372,21 @@ export function WorkspacePage() {
           {current.progress.total !== null && ` · ${current.progress.processed ?? 0}/${current.progress.total} ${state === "ANALYZING" ? "câu" : "trang"}`}
           <button type="button" onClick={() => void perform(async () => { await http.post(`${base}/cancel`); await load(); })}>Hủy xử lý</button>
         </div>}
+        {canUseAnswerKey && current && <AnswerKeyForm key={current.proposal?.assessment_id ?? current.id}
+          answerKey={current.proposal?.answer_key} busy={working || active}
+          onImportKey={file => {
+            const form = new FormData();
+            form.append("file", file);
+            return http.post<ImportedAnswerKey>(`${base}/proposal/import-answer-key`, { form });
+          }}
+          onSaveKey={(entries, points) => void perform(async () => {
+            await http.put(`${base}/proposal/answer-key`, { json: { entries, points_per_question: points,
+              request_id: crypto.randomUUID(), ...proposalOptions } });
+            await load(); await updateHistory();
+          })}
+          onSuggestKey={canUseOpenAI ? originalText => http.post<SuggestedKey>(
+            `${base}/proposal/suggest-answer-key`, { json: { original_text: originalText } },
+          ) : undefined} />}
         <form className="ws-composer" onSubmit={submit} onDragOver={event => event.preventDefault()} onDrop={event => {
           event.preventDefault(); addFiles(event.dataTransfer.files);
         }}>
@@ -388,7 +405,7 @@ export function WorkspacePage() {
               event.preventDefault();
               if (!event.repeat) event.currentTarget.form?.requestSubmit();
             }} />
-          <details className="ws-grade-settings">
+          {!canUseAnswerKey && <><details className="ws-grade-settings">
             <summary>Tùy chọn chấm{!exam && writingRubric ? " · Rubric viết tiếng Anh / 10" : ""}</summary>
             {!exam && <>
               <label className="ws-check"><input type="checkbox" checked={writingRubric} onChange={event => setWritingRubric(event.target.checked)} />
@@ -401,7 +418,7 @@ export function WorkspacePage() {
           {canUseOpenAI ? <label className="ws-check"><input type="checkbox" checked={allowOpenAI}
             onChange={event => setAllowOpenAI(event.target.checked)} disabled={active || working} />
             Chấm tự luận bằng OpenAI · gửi bản chép đã lọc thông tin định danh</label>
-            : <small>Chấm tự luận theo rubric cần cấu hình OpenAI ở backend.</small>}
+            : <small>Chấm tự luận theo rubric cần cấu hình OpenAI ở backend.</small>}</>}
           <div className="ws-compose-actions">
             <input ref={input} hidden type="file" multiple accept=".pdf,.png,.jpg,.jpeg,.txt,.json,.docx" aria-label="Tệp đính kèm" onChange={event => { addFiles(event.target.files); event.target.value = ""; }} />
             <button type="button" disabled={working || active} onClick={() => input.current?.click()}>Đính kèm</button>
@@ -417,6 +434,9 @@ export function WorkspacePage() {
               {state === "FAILED" || state === "CANCELED" ? "Thử nhận diện lại" : "Nhận diện"}</button>
             <button type="button" className="ws-primary" onClick={propose} disabled={working || active || !hasSubmission}>
               {current?.raw_result ? "Chấm bài" : "Nhận diện và chấm"}</button>
+            {current?.proposal?.rows.length ? <button type="button" onClick={() => {
+              if (current.proposal) downloadProposal(current.title, current.proposal);
+            }}>Tải bảng kết quả</button> : null}
             <button type="submit" disabled={working || !(files.length || message.trim())}>{working ? "Đang gửi…" : "Gửi"}</button>
           </div>
         </form>

@@ -23,7 +23,7 @@
 .ws-shell h1 { font-size: clamp(1.3rem,2vw,1.75rem); }
 .ws-shell h2 { font-size: clamp(1.65rem,3.1vw,2.45rem); letter-spacing: -.035em; max-width: 18ch; }
 .ws-shell h3 { font-size: 1rem; }
-.ws-header, .ws-header-actions, .ws-chat-management, .ws-compose-actions, .ws-card-head, .ws-toolbar, .ws-file-actions {
+.ws-header, .ws-header-actions, .ws-chat-management, .ws-compose-actions, .ws-card-head, .ws-toolbar, .ws-file-actions, .ws-key-actions {
   display: flex; gap: .5rem; align-items: center; flex-wrap: wrap;
 }
 .ws-header { justify-content: space-between; margin: 0 0 1.25rem; }
@@ -69,7 +69,8 @@
 .ws-proposal article button { justify-self:start; }
 .ws-proposal-criterion { margin-top:.55rem; }
 .ws-proposal-rows article { margin-top:.55rem; }
-.ws-key-form { display:grid; gap:.55rem; }
+.ws-key-form { display:grid; gap:.55rem; margin:.65rem .65rem 0; }
+.ws-key-form summary { cursor:pointer; }
 .ws-key-form label { display:grid; gap:.25rem; }
 .ws-key-form textarea { width:100%; resize:vertical; }
 .ws-key-form input { width:9rem; }
