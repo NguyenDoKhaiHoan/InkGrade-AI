@@ -366,14 +366,13 @@ export function WorkspacePage() {
               {Object.entries(roles).map(([role,label]) => <option key={role} value={role}>{label}</option>)}
             </select><button type="button" aria-label={`Bỏ ${entry.file.name}`} disabled={working} onClick={() => setFiles(old => old.filter(file => file.id !== entry.id))}>×</button>
           </li>)}</ul>}
-          <textarea ref={composer} aria-label="Tin nhắn cho InkGrade" aria-describedby="ws-compose-shortcuts"
+          <textarea ref={composer} aria-label="Tin nhắn cho InkGrade"
             placeholder="Nhận diện và chấm bài này…" rows={2} maxLength={2000} value={message}
             onChange={event => setMessage(event.target.value)} onKeyDown={event => {
               if (event.key !== "Enter" || event.shiftKey || event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return;
               event.preventDefault();
               if (!event.repeat) event.currentTarget.form?.requestSubmit();
             }} />
-          <small id="ws-compose-shortcuts">Enter để gửi · Shift+Enter để xuống dòng</small>
           <details className="ws-grade-settings">
             <summary>Tùy chọn chấm{!exam && writingRubric ? " · Rubric viết tiếng Anh / 10" : ""}</summary>
             {!exam && <>
