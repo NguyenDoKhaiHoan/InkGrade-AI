@@ -11,7 +11,11 @@ from .layout_parser_v2 import LABELS, QUESTION_WITHOUT_NUMBER, _box, _options
 from .mcq_layout import TextLine
 
 
-_NUMBER = re.compile(r"^\s*(?:questions?|questio|queston|qustion|câu|cau|q)\s*([1-9]\d{0,2})\s*(?:[:;.)-]|$)", re.I)
+# A focused crop can lose the delimiter yet retain the number and the start of the question.
+_NUMBER = re.compile(
+    r"^\s*(?:questions?|questio|queston|qustion|câu|cau|q)\s*([1-9]\d{0,2})(?:\s*[:;.)-]|\s*$|\s+(?=[^\W\d_]))",
+    re.I,
+)
 _OPTION = re.compile(r"^\s*\(?([A-D])(?:[.):]|\s*$)", re.I)
 _MAX_JOBS = 16
 

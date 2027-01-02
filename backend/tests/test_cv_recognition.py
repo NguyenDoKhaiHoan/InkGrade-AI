@@ -107,6 +107,17 @@ def test_unpaired_mcq_rechecks_a_missing_stacked_option_label(readings, expected
     assert {o["label"] for o in parsed["questions"][0]["options"]} == expected
 
 
+@pytest.mark.parametrize("readings,expected", [
+    (["Question 13:", "Question 13 Th", "Question I: Th"], "13"),
+    (["Question 39", "Question 9;: Ac", "Question 9: Acr"], None),
+    (["Question 13:", "Question 13Th", ""], None),
+])
+def test_focused_question_number_can_lose_punctuation_but_requires_agreement(readings, expected):
+    focused = pytest.importorskip("ink_annotator.mcq_focused_ocr")
+
+    assert focused._read_token(focused._NUMBER, readings) == expected
+
+
 def test_unpaired_mcq_reviews_one_circle_fit_to_two_neighboring_labels():
     marks = pytest.importorskip("ink_annotator.unpaired_circle_marks")
     evidence = {

@@ -208,6 +208,12 @@ def grade_row(spec, options, student_name):
     if rubric["id"] == "english-writing-10" and not spec["prompt"]:
         return {**row, "feedback": "OCR chưa đọc được đề bài. Nhập đề bài trong tùy chọn chấm rồi thử lại."}
     if review["state"] not in {"answered", "blank"} or (review["state"] == "blank" and not spec["review"]):
+        if review["kind"] == "multiple_choice" and not spec["review"]:
+            reasons = set(raw.get("review_reasons", ()))
+            if "missing_option_label_or_text" in reasons:
+                return {**row, "feedback": "OCR đọc thiếu nhãn hoặc nội dung phương án. Đối chiếu dấu khoanh trên ảnh."}
+            if reasons & {"insufficient_visible_circle_evidence", "competing_visible_circle_evidence"}:
+                return {**row, "feedback": "OCR chưa xác định chắc chắn phương án được khoanh. Đối chiếu dấu khoanh trên ảnh."}
         return {**row, "feedback": "Cần xác nhận vùng này có câu trả lời hay bỏ trống."}
     if (review["state"] == "answered" and not text.strip()) or (review["kind"] == "multiple_choice" and review["state"] == "answered" and len(review["selected"]) != 1):
         return {**row, "feedback": "OCR chưa đọc rõ câu trả lời."}
