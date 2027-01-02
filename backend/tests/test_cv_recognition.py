@@ -11,6 +11,27 @@ from app.integrations.computer_vision import routes
 from app.main import app
 
 
+def test_ruled_essay_excludes_the_dark_page_edge_from_short_line_crops():
+    writing = pytest.importorskip("ink_annotator.ruled_writing")
+    cv2 = pytest.importorskip("cv2")
+    numpy = pytest.importorskip("numpy")
+    image = numpy.full((640, 760, 3), 246, dtype=numpy.uint8)
+    cv2.rectangle(image, (706, 0), (741, 639), (46, 39, 35), -1)
+    for index, y in enumerate(range(150, 510, 60)):
+        for x in range(90, 641, 8):
+            cv2.circle(image, (x, y), 1, (45, 45, 45), -1)
+        handwriting = "End" if index == 3 else "A line of written text on the page"
+        cv2.putText(image, handwriting, (75, y-4), cv2.FONT_HERSHEY_SCRIPT_SIMPLEX, .92, (40, 40, 40), 2)
+
+    rows = writing.ruled_line_crops(image)
+
+    assert len(rows) == 6
+    assert all(box[2] < 680 for box, _ in rows)
+    short, pixels = rows[3]
+    assert short[0] < 85 and short[2] < 200
+    assert pixels.shape[1] < rows[2][1].shape[1] / 3
+
+
 def test_unpaired_answer_guides_recover_written_ink_without_including_blank_or_printed_rails():
     cv = pytest.importorskip("ink_annotator.cv_release")
     cv2 = pytest.importorskip("cv2")

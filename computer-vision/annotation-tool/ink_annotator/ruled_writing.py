@@ -104,12 +104,23 @@ def _baselines(dots):
 def _line_ink(strip, threshold, spacing):
     ink = (strip < threshold).astype(np.uint8)
     _, labels, stats, _ = cv2.connectedComponentsWithStats(ink, connectivity=8)
-    _, ink_y, _, ink_height, area = stats.T
+    _, ink_y, ink_width, ink_height, area = stats.T
     keep = (area >= max(8, .055*spacing)) & (ink_height >= .15*spacing)
     # Short strokes cut by the upper edge usually belong to the previous row.
     keep &= (ink_y > 0) | (ink_height >= .36*spacing)
+    keep &= ink_y+ink_height >= .37*spacing
+    keep &= ~((ink_height >= .88*spacing) & (ink_width <= .38*spacing))
     keep[0] = False
     return keep[labels]
+
+
+def _guide_bounds(dots, row, spacing):
+    band = max(2, round(.13 * spacing))
+    _, xs = np.nonzero(dots[max(0, row-band):min(len(dots), row+band+1)])
+    if xs.size == 0 or np.ptp(xs) < .48 * dots.shape[1]:
+        return None
+    start, end = np.quantile(xs, [.015, .985])
+    return max(0, round(start-1.7*spacing)), min(dots.shape[1], round(end+.65*spacing)+1)
 
 
 def _include_faint_ink(strip, spacing, x0, x1):
@@ -196,10 +207,15 @@ def ruled_line_crops(image, prompt_box=None):
         return []
 
     spacing = float(np.median(np.diff(baselines)))
+    limits = {row: _guide_bounds(dots, row, spacing) for row in baselines}
+    usable = [box for box in limits.values() if box is not None]
+    typical_limits = tuple(round(value) for value in np.median(usable, axis=0)) if usable else (0, w)
     for row in baselines:
         low, high = max(0, row-round(.13 * spacing)), min(h, row+round(.13 * spacing)+1)
         strip = flat[low:high]
-        strip[dots[low:high] != 0] = 255
+        # Rotation interpolates dot outlines beyond the component mask.
+        dot_mask = cv2.dilate(dots[low:high], np.ones((3, 3), np.uint8))
+        strip[dot_mask != 0] = 255
     background = cv2.morphologyEx(flat, cv2.MORPH_CLOSE,
                                   cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (31, 15)))
     flat = cv2.divide(flat, np.maximum(background, 1), scale=255)
@@ -208,7 +224,8 @@ def ruled_line_crops(image, prompt_box=None):
     for index, row in enumerate(baselines):
         previous = baselines[index-1] if index else row-spacing
         y0, y1 = max(0, round(previous+.11*spacing)), min(h, round(row+.11*spacing))
-        strip = flat[y0:y1]
+        guide_left, guide_right = limits[row] or typical_limits
+        strip = flat[y0:y1, guide_left:guide_right]
         ys, xs = np.nonzero(_line_ink(strip, 170, spacing))
         if xs.size < .6 * spacing:
             continue
@@ -219,10 +236,11 @@ def ruled_line_crops(image, prompt_box=None):
             continue
         pad = max(3, round(.09 * spacing))
         ink_left, ink_right = _include_faint_ink(strip, spacing, xs.min(), xs.max())
-        x0, x1 = max(0, ink_left-pad), min(w, ink_right+pad+1)
+        x0, x1 = max(0, ink_left-pad), min(strip.shape[1], ink_right+pad+1)
         ink_top, ink_bottom = max(0, ys.min()-pad), min(y1-y0, ys.max()+pad+1)
         crop = cv2.copyMakeBorder(strip[ink_top:ink_bottom, x0:x1], pad, pad, pad, pad,
                                   cv2.BORDER_CONSTANT, value=255)
+        x0, x1 = x0+guide_left, x1+guide_left
         corners = cv2.transform(np.float32([[[x0, y0+ink_top], [x1, y0+ink_top],
                                              [x1, y0+ink_bottom], [x0, y0+ink_bottom]]]), inverse)[0]
         x, y = corners.min(axis=0)
